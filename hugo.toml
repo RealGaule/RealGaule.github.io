@@ -124,6 +124,10 @@ theme = "PaperMod"             # git submodule, pinned (see README)
     source = "mtod"
     target = "static/mtod"
   # ROB7104 lab pages (hand-written, like mtod/): /rob7104/lab3/, /rob7104/lab4/, /rob7104/lab5/, /rob7104/lab6/
+  # Rihla, the UAE trip planner (hand-written app, like mtod/): /uae-trip/
+  [[module.mounts]]
+    source = "uae-trip"
+    target = "static/uae-trip"
   [[module.mounts]]
     source = "rob7104"
     target = "static/rob7104"

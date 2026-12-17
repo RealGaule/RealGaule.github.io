@@ -8,6 +8,10 @@ One [Hugo](https://gohugo.io/) site with the
 - `/mtod/`: **Sample, Then Refine: Training-Free Diffusion for Offline Global Trajectory Planning**,
   a hand-written HTML/CSS page. Hugo copies `mtod/` verbatim (a static mount in `hugo.toml`),
   so it is not themed and needs no build step of its own.
+- `/uae-trip/`: **Rihla, a UAE trip planner**, a hand-written single-page app copied verbatim from `uae-trip/`
+  (static mount, like `mtod/`). Its source, data tools and tests live in a separate working folder and are
+  copied here by `tools/sync_to_homepage.sh`; AI features call a Cloudflare Worker (K2 Horizon) and are hidden
+  when it is offline.
 - The old `/notes/...` URLs redirect to the new pages.
 
 The project page displays its title, a short English Motivation, one continuous

@@ -8,6 +8,7 @@ ShowPostNavLinks: false
 
 - [Sample, Then Refine: Training-Free Diffusion for Offline Global Trajectory Planning](/mtod/)
 - [A Predictor-Corrector World Model: Two-Way Coupling of a Video Prior and a Metric 3D State](/two-way-world-model/)
+- [Rihla: UAE Trip Planner — itineraries across the seven emirates, scored on what you value (with K2 Horizon)](/uae-trip/)
 
 ## 课程 Lab · ROB7104 Mathematics for Robotics
 
