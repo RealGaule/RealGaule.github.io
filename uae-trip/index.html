@@ -116,6 +116,15 @@
     <div class="card panel" id="step1" data-step-panel="1">
       <h2>Your trip</h2>
       <p class="muted">The basics. You can change anything later.</p>
+      <div class="ai-box" style="margin-bottom:18px">
+        <div class="l" style="display:flex;gap:8px;align-items:center"><i data-lucide="wand-sparkles" style="width:16px;height:16px"></i> Quick start: describe your trip in your own words <span class="muted small">(K2 Horizon fills in this form and step 2 for you to review)</span></div>
+        <div class="row" style="margin-top:8px">
+          <label class="sr-only" for="ai-text">Describe your trip</label>
+          <textarea id="ai-text" maxlength="1500" placeholder="e.g. Honeymoon, 6 days in late January, flying into Abu Dhabi. We love beaches and good food, no early mornings, one desert evening, no theme parks, mid budget."></textarea>
+          <button class="btn btn-indigo" id="ai-parse"><i data-lucide="sparkles"></i> Understand</button>
+        </div>
+        <div class="ai-result" id="ai-result" aria-live="polite"></div>
+      </div>
       <div class="form-grid">
         <div class="f"><label class="l" for="start">First day</label><input type="date" id="start"><span class="hint" id="start-hint"></span></div>
         <div class="f"><span class="l" id="days-l">Number of days</span>
@@ -155,15 +164,6 @@
     <div class="card panel" id="step2" data-step-panel="2" hidden>
       <h2>What matters to you</h2>
       <p class="muted">Set each dimension to <b>Must</b>, <b>Important</b>, <b>Neutral</b> or <b>Avoid</b>. Plans are built to favour what you mark, and every plan is scored on all of them.</p>
-      <div class="ai-box">
-        <div class="l" style="display:flex;gap:8px;align-items:center"><i data-lucide="wand-sparkles" style="width:16px;height:16px"></i> Describe your trip in your own words <span class="muted small">(K2 Horizon turns it into settings you can review)</span></div>
-        <div class="row" style="margin-top:8px">
-          <label class="sr-only" for="ai-text">Describe your trip</label>
-          <textarea id="ai-text" maxlength="1500" placeholder="e.g. Honeymoon in late January, we love beaches and good food, no early mornings, want one desert night, no theme parks."></textarea>
-          <button class="btn btn-indigo" id="ai-parse"><i data-lucide="sparkles"></i> Understand</button>
-        </div>
-        <div class="ai-result" id="ai-result" aria-live="polite"></div>
-      </div>
       <div class="dim-toolbar" style="margin-top:16px">
         <div><div class="l" style="margin-bottom:6px">Start from a preset</div><div class="chips" id="presets"></div></div>
         <div style="margin-left:auto"><button class="btn btn-ghost btn-sm" id="reset-dims"><i data-lucide="rotate-ccw"></i> Reset all to neutral</button></div>

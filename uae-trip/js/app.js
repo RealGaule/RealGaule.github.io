@@ -213,14 +213,18 @@ async function aiParse() {
   if (!text) { out.textContent = "Write a sentence or two first."; return; }
   const btn = $("#ai-parse");
   btn.disabled = true; btn.innerHTML = `<span class="spinner"></span> Reading…`;
-  out.innerHTML = `<span class="muted">K2 Horizon is reading your wishes. This can take 10–40 seconds.</span>`;
+  out.innerHTML = `<span class="muted">K2 Horizon is reading your wishes (usually a few seconds)…</span>`;
   try {
     const r = await parseWishes(text);
     const changes = [];
     const lab = id => DIMENSIONS.find(d => d.id === id)?.label || id;
     for (const [k, v] of Object.entries(r.prefs || {})) changes.push({ kind: "pref", k, v, text: `${lab(k)} → ${v}` });
     if (r.days) changes.push({ kind: "days", v: Math.max(1, Math.min(14, r.days)), text: `${r.days} days` });
-    if (r.start && /^\d{4}-\d{2}-\d{2}$/.test(r.start) && r.start >= iso(today)) changes.push({ kind: "start", v: r.start, text: `start ${r.start}` });
+    if (r.start && /^\d{4}-\d{2}-\d{2}$/.test(r.start) && r.start >= iso(today)) changes.push({ kind: "start", v: r.start, text: `first day ${new Date(r.start + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}${r.start_approx ? " (approx., adjust if needed)" : ""}` });
+    const aptOk = c => ["DXB", "AUH", "SHJ", "DWC", "RKT", "FJR"].includes(c) && $(`#arr-apt option[value="${c}"]`);
+    if (r.airport_in && aptOk(r.airport_in)) changes.push({ kind: "arr", v: r.airport_in, text: `arriving at ${r.airport_in}` });
+    if (r.airport_out && aptOk(r.airport_out)) changes.push({ kind: "dep", v: r.airport_out, text: `leaving from ${r.airport_out}` });
+    if (["relaxed", "balanced", "packed"].includes(r.pace)) changes.push({ kind: "pace", v: r.pace, text: `pace: ${r.pace}` });
     if (r.party) changes.push({ kind: "party", v: r.party, text: `travellers: ${r.party.adults ?? "?"} adults, ${r.party.children ?? 0} children, ${r.party.seniors ?? 0} seniors${r.party.wheelchair ? ", wheelchair" : ""}` });
     if (r.car !== null && r.car !== undefined) changes.push({ kind: "car", v: !!r.car, text: r.car ? "rent a car" : "no car" });
     if (r.budget_tier) changes.push({ kind: "tier", v: r.budget_tier, text: `budget: ${r.budget_tier}` });
@@ -238,6 +242,9 @@ async function aiParse() {
         if (c.kind === "pref") { if (c.v === "neutral") delete q.prefs[c.k]; else q.prefs[c.k] = c.v; }
         if (c.kind === "days") q.days = c.v;
         if (c.kind === "start") q.start = c.v;
+        if (c.kind === "arr") { q.arrive.airport = c.v; if (!changes.some(x => x.kind === "dep")) q.depart.airport = c.v; }
+        if (c.kind === "dep") q.depart.airport = c.v;
+        if (c.kind === "pace") q.pace = c.v;
         if (c.kind === "party") { for (const k of ["adults", "children", "seniors"]) if (Number.isInteger(c.v[k])) q.party[k] = Math.max(0, Math.min(9, c.v[k])); if (c.v.wheelchair) q.party.wheelchair = true; if (q.party.adults + q.party.seniors === 0) q.party.adults = 1; }
         if (c.kind === "car") q.car = c.v;
         if (c.kind === "tier" && ["budget", "mid", "upscale", "luxury"].includes(c.v)) q.budget.tier = c.v;
@@ -246,7 +253,8 @@ async function aiParse() {
         if (c.kind === "skip" && !q.exclude.includes(c.v)) q.exclude.push(c.v);
       }
       state.syncStep1(); renderDims(); renderPicked("must", "mustSee"); renderPicked("skip", "exclude"); save();
-      out.innerHTML = `<span class="muted">Applied. Review the settings below, then build your plans.</span>`;
+      out.innerHTML = `<span class="muted">Applied. Check the details below; your interests are already set in step 2.</span> <button class="btn btn-gold btn-sm" id="ai-next">Next: what matters <i data-lucide="arrow-right"></i></button>`;
+      icons(); $("#ai-next")?.addEventListener("click", () => go(2));
     });
   } catch (e) {
     out.innerHTML = `<span style="color:var(--bad)">K2 could not answer (${esc(e.message)}).</span> <span class="muted">Set the dimensions by hand below — the planner works the same.</span>`;

@@ -102,6 +102,9 @@ function hoursRaw(p, day) {
     h = DEFAULT_HOURS[p.category] || [[540, 1200]];
     assumed = true;
     if (["beach", "nature", "desert", "mountain"].includes(p.category)) h = [[Math.max(day.sunrise - 30, 360), day.sunset + 40]];
+    // sunset / evening tours with no published hours: assume they run around sunset into the evening
+    const bt = p.best_time || [];
+    if (p.kind === "experience" && (bt.includes("sunset") || bt.includes("evening"))) h = [[day.sunset - 210, day.sunset + 300]];
     return { iv: h, assumed };
   }
   if (h === "24h") return { iv: [[0, 1680]], assumed };
@@ -135,17 +138,27 @@ function simulate(order, base, day, opt, geo) {
       items.push({ type: "meal", meal: "dinner", at: t, dur: mealDinner, near }); t += mealDinner; dinner = true;
     }
   };
+  let nVisits = 0;
   for (const p of order) {
+    // an evening tour with hotel drop-off ends the day
+    if (nVisits > 0 && PICKUP(order[nVisits - 1]) && includesDinner(order[nVisits - 1])) return null;
     const leg = PICKUP(p) ? { mode: "pickup", min: geo.drive(loc, p.id).min, aed: 0, km: geo.drive(loc, p.id).km } : geo.leg(loc, p.id, legOpt);
+    const pref = preferredStart(p, day);
+    const timed = pref !== null && p.kind === "experience";
+    // a timed experience first thing in the day: leave the hotel later (free morning), lunch near the hotel
+    if (nVisits === 0 && timed && t + leg.min < pref - 60) {
+      const leave = pref - leg.min;
+      const at = Math.max(t, 12 * 60 + 30);
+      if (!lunch && at + mealLunch <= leave) { items.push({ type: "meal", meal: "lunch", at, dur: mealLunch, near: loc }); lunch = true; }
+      t = leave;
+    }
     // eat before a long leg if lunch time falls inside it
     if (!lunch && t < 15 * 60 && t + leg.min >= 13 * 60 && t >= 11 * 60 + 45) { items.push({ type: "meal", meal: "lunch", at: t, dur: mealLunch, near: loc }); t += mealLunch; lunch = true; }
     meal(loc, !includesDinner(p));
     items.push({ type: "travel", from: loc, to: p.id, at: t, ...leg });
     t += leg.min; cost += leg.min;
-    meal(p.id, !includesDinner(p));
+    if (!timed || t + mealLunch <= pref) meal(p.id, !includesDinner(p));
     const { iv, assumed } = hoursOn(p, day);
-    const pref = preferredStart(p, day);
-    const timed = pref !== null && p.kind === "experience";
     if (pref !== null && t < pref && pref - t <= (timed ? 240 : 75)) { cost += (pref - t) * 0.25; t = pref; }
     // evening / sunset / night experiences only make sense at that time
     if (timed && (t > pref + 45 || t < pref - 60)) return null;
@@ -164,7 +177,7 @@ function simulate(order, base, day, opt, geo) {
     }
     if (pref !== null && Math.abs(t - pref) > 60) cost += 25;
     items.push({ type: "visit", id: p.id, at: t, dur: p.duration_min, hoursAssumed: assumed });
-    t += p.duration_min; active += p.duration_min; loc = p.id;
+    t += p.duration_min; active += p.duration_min; loc = p.id; nVisits++;
     if (includesDinner(p) && t >= 19 * 60) dinner = true;
     if (active > maxActive) return null;
   }
@@ -256,11 +269,13 @@ function planDay(ctx, req, geo, pool, used, base, day, kind, util, catCount, for
   const ranked = avail.map(p => ({ p, s: value(p) + (forced.has(p.id) ? 5 : 0) - lam * geo.drive(base, p.id).min / 60 }))
     .filter(x => x.s > 0.05).sort((a, b) => b.s - a.s);
   // pinned places for this day (from edits) form the start of the day
-  const pinned = pool.filter(p => req.pins?.[p.id] === day.i && !used.has(p.id));
+  // explicit pins (the stop the user just moved or added) come before frozen ones, so they win if not all fit
+  const explicit = new Set(req.explicitPins || []);
+  const pinned = pool.filter(p => req.pins?.[p.id] === day.i && !used.has(p.id)).sort((a, b) => explicit.has(b.id) - explicit.has(a.id));
   let bestDay = null;
   const anchors = pinned.length ? [{ p: pinned[0] }] : ranked.slice(0, 4);
   for (const { p: anchor } of anchors) {
-    let set = pinned.length ? pinned.slice(0, 5) : [anchor];
+    let set = pinned.length ? pinned.slice(0, 6) : [anchor];
     let sched = bestOrder(set, base, day, opt, geo);
     if (!sched && pinned.length) {
       // relax: keep the pins that fit
@@ -269,12 +284,15 @@ function planDay(ctx, req, geo, pool, used, base, day, kind, util, catCount, for
       if (!set.length) continue;
     }
     if (!sched) continue;
-    const near = avail.filter(q => q !== anchor && geo.drive(anchor.id, q.id).min <= (lam > 0.9 ? 25 : 35))
+    // a hotel-pickup experience (desert safari etc.) leaves from the hotel: fill the rest of the day near the base
+    const hub = PICKUP(anchor) ? base : anchor.id;
+    const near = avail.filter(q => q !== anchor && geo.drive(hub, q.id).min <= (lam > 0.9 ? 25 : 35))
       .map(q => ({ q, v: value(q) + (forced.has(q.id) ? 5 : 0) }))
       .filter(x => x.v > 0.08)
       .sort((a, b) => b.v / Math.sqrt(b.q.duration_min) - a.v / Math.sqrt(a.q.duration_min));
     let order = sched.items.filter(i => i.type === "visit").map(i => set.find(p => p.id === i.id));
-    for (const { q } of near) {
+    // after a user edit, days keep exactly their pinned stops
+    for (const { q } of (req.lockPinned && pinned.length ? [] : near)) {
       if (order.length >= (opt.pace === "packed" ? 6 : 5)) break;
       if (order.some(s => s.category === q.category && q.tags.landmark < 3 && s.category !== "food") && order.length >= 3) continue;
       const trial = insertTrial(order, q, base, day, opt, geo);
@@ -368,7 +386,35 @@ function routeOrder(geo, segs, startPt, endPt) {
 }
 
 // ------------------------------------------------------------------ build one plan
+// Build a plan; if an interest marked important/must got no strong place at all, try again with the
+// best reachable place for it forced in, and keep whichever plan scores higher.
 function buildPlan(data, req, ctx, geo, tmpl, variant, pool) {
+  const p0 = buildPlanOnce(data, req, ctx, geo, tmpl, variant, pool);
+  if (!p0 || req.lockPinned) return p0;
+  const pr = prefsOf(req);
+  const visited = p0.days.flatMap(d => d.visits || []).map(id => data.poisById.get(id));
+  const months = new Set(ctx.days.map(d => d.month));
+  const extra = [];
+  for (const k of INTERESTS) {
+    if (pr[k] !== "must" && pr[k] !== "important") continue;
+    if (visited.some(p => (p.tags[k] || 0) >= 2) || extra.some(id => (data.poisById.get(id).tags[k] || 0) >= 2)) continue;
+    let best = null;
+    for (const p of pool) {
+      if ((p.tags[k] || 0) < 2 || !p.months_open.some(m => months.has(m))) continue;
+      if (!p0.segments.some(sg => geo.drive("stay:" + sg.zone, p.id).min <= 65)) continue;
+      const u = placeUtility(p, req, variant) + (p.tags[k] || 0) / 3;
+      if (!best || u > best.u) best = { id: p.id, u };
+    }
+    if (best) extra.push(best.id);
+  }
+  if (!extra.length) return p0;
+  const p1 = buildPlanOnce(data, req, ctx, geo, tmpl, variant, pool, extra);
+  if (!p1) return p0;
+  const rank = p => (p.scores.rejected ? -1000 : 0) + p.scores.overall;
+  return rank(p1) >= rank(p0) ? p1 : p0;
+}
+
+function buildPlanOnce(data, req, ctx, geo, tmpl, variant, pool, extraForced = []) {
   const pr = prefsOf(req);
   const util = new Map(pool.map(p => [p.id, placeUtility(p, req, variant)]));
   const N = Math.max(1, req.days - 1);
@@ -398,7 +444,7 @@ function buildPlan(data, req, ctx, geo, tmpl, variant, pool) {
   for (const s of ordered) for (let k = 0; k < s.nights; k++) dayBase.push(s);
   while (dayBase.length < req.days) dayBase.push(ordered[ordered.length - 1]);
   const used = new Set(), catCount = new Map();
-  const forced = new Set((req.mustSee || []).filter(id => pool.some(p => p.id === id)));
+  const forced = new Set((req.mustSee || []).filter(id => pool.some(p => p.id === id)).concat(extraForced));
   const days = [];
   for (const day of ctx.days) {
     const seg = dayBase[day.i];
@@ -414,7 +460,7 @@ function buildPlan(data, req, ctx, geo, tmpl, variant, pool) {
     const res = planDay(ctx, req, geo, pool, used, base, day, kind, util, catCount, forced, pr.low_transit, seg);
     days.push({ ...day, zone: seg.zone, kind, ...res, transfer, depTransfer });
   }
-  const missedForced = [...forced].filter(id => !used.has(id));
+  const missedForced = [...forced].filter(id => !used.has(id) && !extraForced.includes(id));
   const plan = { key: `${tmpl.key}:${variant.key}`, template: tmpl.key, name: tmpl.name, variant: variant.key, segments: ordered, days, missedForced };
   attachMeals(plan, data, req, geo);
   plan.cost = costPlan(plan, data, req, geo);

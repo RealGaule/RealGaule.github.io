@@ -282,23 +282,42 @@ function initMap(plan, state) {
 }
 
 // ------------------------------------------------------------------ editing
-function editsFor(state, plan) { return ((state.edits ||= {})[plan.key] ||= { exclude: [], pins: {}, dayPace: {}, prefs: {} }); }
+function editsFor(state, plan) {
+  const e = ((state.edits ||= {})[plan.key] ||= { exclude: [], pins: {}, dayPace: {}, prefs: {}, frozen: {} });
+  // an edit changes only what it touches: every other stop stays on its day, and no new stops are added
+  e.frozen = {};
+  for (const d of plan.days) for (const id of d.visits || []) e.frozen[id] = d.i;
+  return e;
+}
 
 function effectiveReq(state, key) {
   const e = state.edits?.[key];
   const r = structuredClone(state.req);
   if (!e) return r;
   r.exclude = [...new Set([...(r.exclude || []), ...e.exclude])];
-  r.pins = { ...(r.pins || {}), ...e.pins };
+  r.pins = { ...(e.frozen || {}), ...(r.pins || {}), ...e.pins };
+  for (const id of r.exclude) delete r.pins[id];
+  r.lockPinned = Object.keys(e.frozen || {}).length > 0;
+  r.explicitPins = Object.keys(e.pins);
   r.dayPace = { ...(r.dayPace || {}), ...e.dayPace };
   r.prefs = { ...r.prefs, ...e.prefs };
   return r;
 }
 
 function rebuild(state, plan, message) {
-  const req = effectiveReq(state, plan.key);
-  const np = planOne(state.data, req, plan.key);
+  let req = effectiveReq(state, plan.key);
+  let np = planOne(state.data, req, plan.key);
   if (!np) { toast("That change could not be planned."); return; }
+  // a stop the user placed on a day that cannot hold it (too far, too long, closed): undo that placement
+  const e = state.edits?.[plan.key];
+  const lost = Object.entries(e?.pins || {}).filter(([id, day]) => !(np.days[day]?.visits || []).includes(id));
+  if (lost.length) {
+    for (const [id] of lost) delete e.pins[id];
+    req = effectiveReq(state, plan.key);
+    np = planOne(state.data, req, plan.key) || np;
+    const nm = id => shortName(state.data.poisById.get(id)?.name || id);
+    message = `${lost.map(([id, d]) => `${nm(id)} does not fit on day ${+d + 1}`).join("; ")} (distance, opening hours or time), so it stays where it was.`;
+  }
   np.rank = plan.rank;
   const i = state.result.plans.findIndex(p => p.key === plan.key);
   state.result.plans[i] = np;
@@ -311,7 +330,7 @@ function bindStopTools(state, plan) {
   const { data } = state;
   $$("[data-remove]").forEach(b => b.addEventListener("click", () => {
     const e = editsFor(state, plan); e.exclude.push(b.dataset.remove); delete e.pins[b.dataset.remove];
-    rebuild(state, plan, `Removed ${shortName(data.poisById.get(b.dataset.remove).name)}; the day was re-planned.`);
+    rebuild(state, plan, `Removed ${shortName(data.poisById.get(b.dataset.remove).name)}; the rest of the plan is unchanged.`);
   }));
   $$("[data-move]").forEach(b => b.addEventListener("click", () => {
     const box = $(`#swap-${b.dataset.move}`);
@@ -360,7 +379,8 @@ async function chatEdit(state, plan) {
   // places named in the request are always in the catalogue
   for (const p of data.pois) if (!inPlan.has(p.id) && text.toLowerCase().includes(shortName(p.name).toLowerCase()) && !catalogue.some(c => c.id === p.id)) catalogue.push({ id: p.id, name: p.name, emirate: p.emirate, category: p.category });
   try {
-    const r = await editPlan(text, compactPlan(plan, data), catalogue);
+    const lvl = l => DIMENSIONS.filter(d => req.prefs[d.id] === l).map(d => d.label);
+    const r = await editPlan(text, { ...compactPlan(plan, data), wishes: { must: lvl("must"), important: lvl("important"), avoid: lvl("avoid") }, must_see: (req.mustSee || []).map(id => data.poisById.get(id)?.name) }, catalogue);
     const e = editsFor(state, plan);
     let n = 0;
     const valid = id => data.poisById.has(id);
@@ -371,7 +391,7 @@ async function chatEdit(state, plan) {
       else if (op.op === "move" && valid(op.id) && Number.isInteger(op.day) && op.day >= 0 && op.day < plan.days.length) { e.pins[op.id] = op.day; n++; }
       else if (op.op === "swap" && valid(op.out) && valid(op.in)) { const day = plan.days.find(d => (d.visits || []).includes(op.out))?.i ?? 0; e.exclude.push(op.out); e.pins[op.in] = day; n++; }
       else if (op.op === "pace" && Number.isInteger(op.day) && ["relaxed", "balanced", "packed"].includes(op.value)) { e.dayPace[op.day] = op.value; n++; }
-      else if (op.op === "pref" && DIMENSIONS.some(d => d.id === op.dim) && ["must", "important", "neutral", "avoid"].includes(op.value)) { e.prefs[op.dim] = op.value; n++; }
+      else if (op.op === "pref" && DIMENSIONS.some(d => d.id === op.dim) && ["must", "important", "neutral", "avoid"].includes(op.value)) { e.prefs[op.dim] = op.value; e.frozen = {}; n++; }
     }
     $("#chat-wait")?.remove();
     if (!n) { msgs.insertAdjacentHTML("beforeend", `<div class="msg ai">${esc(r.reply || "I couldn't turn that into a change. Try naming a day or a place.")}</div>`); return; }
@@ -389,8 +409,10 @@ async function chatEdit(state, plan) {
 async function loadNarration(state, plan) {
   const { data } = state;
   if (!(await k2Online())) return;
+  const lvl = l => DIMENSIONS.filter(d => state.req.prefs[d.id] === l).map(d => d.label);
   const compact = {
     plan_name: plan.name, month: plan.days[0].date.slice(0, 7),
+    wishes: { must: lvl("must"), important: lvl("important"), avoid: lvl("avoid") },
     travellers: state.req.party, budget: state.req.budget.tier,
     bases: plan.segments.map(s => ({ area: data.stays.find(x => x.zone === s.zone)?.name, nights: s.nights })),
     days: plan.days.map(d => ({ i: d.i, stops: (d.items || []).filter(i => i.type === "visit").map(i => {
@@ -400,7 +422,10 @@ async function loadNarration(state, plan) {
   };
   const fp = plan.key + ":" + plan.days.map(d => (d.visits || []).join(",")).join("|");
   let out;
-  try { out = await narrate(compact, fp); } catch { return; }
+  const intro = $("#plan-intro");
+  intro?.insertAdjacentHTML("beforeend", ` <span class="k2-wait muted small" id="k2-wait"><span class="spinner"></span> K2 Horizon is writing notes for this plan…</span>`);
+  try { out = await narrate(compact, fp); } catch { $("#k2-wait")?.remove(); return; }
+  $("#k2-wait")?.remove();
   if (state.openPlan?.key !== plan.key || $("#detail").hidden) return;
   const allowed = [...plan.days.flatMap(d => (d.visits || []).map(id => shortName(data.poisById.get(id).name))),
     ...plan.days.flatMap(d => (d.items || []).filter(i => i.food).map(i => shortName(data.foodById.get(i.food).name))),

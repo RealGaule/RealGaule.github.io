@@ -433,3 +433,5 @@ footer ul { list-style: none; padding: 0; margin: 0; display: flex; flex-directi
 
 /* the AI inputs appear only once the K2 proxy answers (the planner works the same without it) */
 html:not(.k2-on) .ai-box, html:not(.k2-on) .chat-card { display: none !important; }
+.k2-wait { display: inline-flex; gap: 6px; align-items: center; }
+.k2-wait .spinner { width: 12px; height: 12px; border-width: 2px; vertical-align: 0; }
