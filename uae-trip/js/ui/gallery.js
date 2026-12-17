@@ -1,5 +1,6 @@
 // Rihla — 3D gallery: landmark and heritage models (three.js) and terrain views (MapLibre), one viewer at a time.
 import { $, $$, esc, icons, toast, store } from "../util.js";
+import { setupAtlas, select as atlasSelect, atlasReady } from "./atlas.js";
 
 let items = [], current = null, filter = "all";
 const isDark = () => (document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark";
@@ -15,6 +16,7 @@ export async function setupGallery(state) {
     filter = b.dataset.g; $$("#g-filters .chip").forEach(x => x.classList.toggle("on", x === b)); render(state);
   }));
   render(state);
+  setupAtlas(items, it => open(it, state), it => addMust(state, it));
   const dlg = $("#g-dialog");
   dlg.addEventListener("close", () => { current?.destroy(); current = null; $("#g-view").innerHTML = ""; if (location.hash.startsWith("#g=")) history.replaceState(null, "", location.pathname + location.search); });
   $("#g-close").addEventListener("click", () => dlg.close());
@@ -23,6 +25,15 @@ export async function setupGallery(state) {
   const m = location.hash.match(/^#g=([\w-]+)/);
   if (m) { const it = items.find(x => x.id === m[1]); if (it) open(it, state); }
   window.addEventListener("rihla-open-gallery", e => { const it = items.find(x => x.id === e.detail || x.poi === e.detail); if (it) open(it, state); });
+}
+
+function addMust(state, it) {
+  const poi = it.poi ? state.data.poisById.get(it.poi) : null;
+  if (!poi) return;
+  const r = state.req;
+  if (!r.mustSee.includes(poi.id)) r.mustSee.push(poi.id);
+  store.set("req", r); window.dispatchEvent(new Event("rihla-req"));
+  toast(`${poi.name.split(/\s[—–-]\s|\s\(/)[0]} added to your must-see list.`);
 }
 
 // which place ids have a 3D item (Explore shows a "3D" button for them)
@@ -36,7 +47,11 @@ function render(state) {
       <span class="g-txt"><b>${esc(x.title)}</b><span class="muted small">${esc(x.where)}</span></span>
     </button>`).join("");
   icons();
-  $$("#g-grid [data-id]").forEach(b => b.addEventListener("click", () => open(items.find(x => x.id === b.dataset.id), state)));
+  // on the map when it is there; otherwise straight into the close-up viewer
+  $$("#g-grid [data-id]").forEach(b => b.addEventListener("click", () => {
+    if (atlasReady()) { $("#g-map").scrollIntoView({ behavior: reduce() ? "auto" : "smooth", block: "center" }); atlasSelect(b.dataset.id); }
+    else open(items.find(x => x.id === b.dataset.id), state);
+  }));
 }
 
 async function open(it, state) {
@@ -58,12 +73,7 @@ async function open(it, state) {
     acts.push(`<button class="btn btn-ghost btn-sm" id="g-explore"><i data-lucide="compass"></i> Opening hours & prices</button>`);
   }
   $("#g-actions").innerHTML = acts.join("");
-  $("#g-must")?.addEventListener("click", () => {
-    const r = state.req;
-    if (!r.mustSee.includes(poi.id)) r.mustSee.push(poi.id);
-    store.set("req", r); window.dispatchEvent(new Event("rihla-req"));
-    toast(`${poi.name.split(/\s[—–-]\s|\s\(/)[0]} added to your must-see list.`);
-  });
+  $("#g-must")?.addEventListener("click", () => addMust(state, it));
   $("#g-explore")?.addEventListener("click", () => {
     dlg.close();
     const q = $("#ex-q"); if (q) { q.value = poi.name.split(/\s[—–-]\s|\s\(/)[0]; q.dispatchEvent(new Event("input")); }

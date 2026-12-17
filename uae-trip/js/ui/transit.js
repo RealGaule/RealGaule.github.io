@@ -42,7 +42,7 @@ async function init() {
   map.addControl(new ml.NavigationControl({ visualizePitch: true }), "top-right");
   const blank = id => { if (!map.hasImage(id)) map.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) }); };
   if (map.setMissingStyleImageResolver) map.setMissingStyleImageResolver(blank); else map.on("styleimagemissing", e => blank(e.id));
-  await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error("timeout")), 20000); map.once("load", () => { clearTimeout(t); res(); }); });
+  await mod.ready(map);
   const dark = isDark();
   map.addSource("tr", { type: "geojson", data: fc });
   const lineCol = ["coalesce", ["get", "color"], ["match", ["get", "mode"], "bus", "#b0802a", "ferry", "#1f9bc4", "#888"]];

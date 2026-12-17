@@ -15,6 +15,12 @@
    "targetY": 0.62,
    "distance": 0.78
   },
+  "pos": [
+   55.27437,
+   25.19716
+  ],
+  "size_m": 830,
+  "approx": false,
   "credit": {
    "name": "( FREE ) Burj Khalifa Dubai",
    "author": "SDC PERFORMANCE™️",
@@ -42,6 +48,12 @@
    "targetY": 0.6,
    "exposure": 0.72
   },
+  "pos": [
+   54.47427,
+   24.41245
+  ],
+  "size_m": 420,
+  "approx": false,
   "credit": {
    "name": "Sheikh Zayed Mosque",
    "author": "rizariyaz145",
@@ -66,6 +78,22 @@
    "polar": 58,
    "azimuth": 20,
    "distance": 0.66
+  },
+  "pos": [
+   55.8339,
+   25.1428
+  ],
+  "size_m": 350,
+  "approx": false,
+  "atlas_view": {
+   "center": [
+    55.8339,
+    25.1428
+   ],
+   "zoom": 14.6,
+   "pitch": 66,
+   "bearing": 200,
+   "exaggeration": 1.6
   },
   "credit": {
    "name": "Fossil Rock in Dubai",
@@ -92,6 +120,12 @@
    "azimuth": 30,
    "distance": 0.68
   },
+  "pos": [
+   55.8757,
+   25.1263
+  ],
+  "size_m": 60,
+  "approx": true,
   "credit": {
    "name": "Fortified Palace at Mleiha (Sharjah, U.A.E)",
    "author": "Global Digital Heritage and GDH-Afrika",
@@ -117,6 +151,12 @@
    "azimuth": 30,
    "distance": 0.62
   },
+  "pos": [
+   55.8,
+   25.018
+  ],
+  "size_m": 14,
+  "approx": true,
   "credit": {
    "name": "Tomb BHS 63 - Jebel Al-Buhais (Sharjah, U.A.E.)",
    "author": "Global Digital Heritage and GDH-Afrika",
@@ -142,6 +182,12 @@
    "azimuth": 40,
    "distance": 0.4
   },
+  "pos": [
+   55.987,
+   25.006
+  ],
+  "size_m": 45,
+  "approx": true,
   "credit": {
    "name": "East Fort at Fili, Sharjah, UAE",
    "author": "Global Digital Heritage and GDH-Afrika",
@@ -167,6 +213,12 @@
    "azimuth": 10,
    "distance": 0.72
   },
+  "pos": [
+   56.355,
+   24.99
+  ],
+  "size_m": 5,
+  "approx": true,
   "credit": {
    "name": "Petroglyph J6, Khatm Al Melaha, Kalba, Sharjah",
    "author": "Global Digital Heritage and GDH-Afrika",
@@ -192,6 +244,12 @@
    "azimuth": 18,
    "distance": 0.85
   },
+  "pos": [
+   55.30625,
+   25.26165
+  ],
+  "size_m": 22,
+  "approx": true,
   "credit": {
    "name": "Dhow",
    "author": "gogiart",
@@ -220,7 +278,11 @@
    "pitch": 62,
    "bearing": 95,
    "exaggeration": 1.3
-  }
+  },
+  "pos": [
+   56.14,
+   25.94
+  ]
  },
  {
   "id": "t-jebel-hafeet",
@@ -241,7 +303,11 @@
    "pitch": 62,
    "bearing": 160,
    "exaggeration": 1.5
-  }
+  },
+  "pos": [
+   55.775,
+   24.06
+  ]
  },
  {
   "id": "t-hatta",
@@ -262,7 +328,11 @@
    "pitch": 68,
    "bearing": 30,
    "exaggeration": 1.5
-  }
+  },
+  "pos": [
+   56.135,
+   24.805
+  ]
  },
  {
   "id": "t-wadi-shawka",
@@ -283,7 +353,11 @@
    "pitch": 68,
    "bearing": 60,
    "exaggeration": 1.5
-  }
+  },
+  "pos": [
+   56.04,
+   25.1
+  ]
  },
  {
   "id": "t-palm",
@@ -304,7 +378,11 @@
    "pitch": 55,
    "bearing": -25,
    "exaggeration": 1.0
-  }
+  },
+  "pos": [
+   55.135,
+   25.118
+  ]
  },
  {
   "id": "t-moreeb",
@@ -325,7 +403,11 @@
    "pitch": 74,
    "bearing": 200,
    "exaggeration": 3.0
-  }
+  },
+  "pos": [
+   53.787,
+   22.99
+  ]
  },
  {
   "id": "t-khor-fakkan",
@@ -346,6 +428,10 @@
    "pitch": 66,
    "bearing": -70,
    "exaggeration": 1.5
-  }
+  },
+  "pos": [
+   56.34,
+   25.345
+  ]
  }
 ]

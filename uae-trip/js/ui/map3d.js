@@ -4,10 +4,25 @@ import { esc, DAY_COLORS } from "../util.js";
 import { hhmm } from "../engine/plan.js";
 
 const STYLE = { light: "https://tiles.openfreemap.org/styles/liberty", dark: "https://tiles.openfreemap.org/styles/dark" };
-const DEM = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
+export const DEM = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
 const shortName = n => n.split(/\s[—–-]\s|\s\(/)[0].trim();
 const isDark = () => (document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark";
 const reduce = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// Wait for the map: "load" waits for the first tiles too, which can be slow on a phone; carry on once the style is in.
+export function ready(map) {
+  return new Promise((res, rej) => {
+    let done = false;
+    // compact attribution starts folded (it covers much of a phone screen); the (i) button opens it
+    const ok = () => { if (!done) { done = true; clearInterval(iv); map.getContainer().querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show"); res(); } };
+    map.once("load", ok);
+    const t0 = Date.now();
+    const iv = setInterval(() => {
+      if (Date.now() - t0 > 6000 && map.isStyleLoaded()) ok();
+      else if (Date.now() - t0 > 40000) { done = true; clearInterval(iv); rej(new Error("the map took too long to load")); }
+    }, 500);
+  });
+}
 
 export function webglOK() {
   try { const c = document.createElement("canvas"); return !!(c.getContext("webgl2") || c.getContext("webgl")); } catch { return false; }
@@ -52,11 +67,7 @@ export async function mount3D(el, bar, plan, state) {
   const blank = id => { if (!map.hasImage(id)) map.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) }); };
   if (map.setMissingStyleImageResolver) map.setMissingStyleImageResolver(blank);
   else map.on("styleimagemissing", e => blank(e.id));
-  await new Promise((res, rej) => {
-    const t = setTimeout(() => rej(new Error("the 3D map took too long to load")), 20000);
-    map.once("load", () => { clearTimeout(t); res(); });
-    map.once("error", e => { if (!map.loaded()) { clearTimeout(t); rej(new Error(e?.error?.message || "map error")); } });
-  });
+  await ready(map);
 
   // relief: one source for the terrain mesh, another for hillshading
   map.addSource("dem", { type: "raster-dem", tiles: [DEM], encoding: "terrarium", tileSize: 256, maxzoom: 13 });
@@ -173,7 +184,7 @@ export async function mount3D(el, bar, plan, state) {
 const SAT = "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2025_3857/default/g/{z}/{y}/{x}.jpg";
 export const SAT_CREDIT = 'Imagery: <a href="https://cloudless.eox.at" target="_blank" rel="noopener">EOxCloudless</a> by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2025), CC BY-NC-SA 4.0';
 // satellite imagery draped on the relief, no roads or labels: the landscape as it looks
-const satStyle = () => ({
+export const satStyle = () => ({
   version: 8,
   sources: { sat: { type: "raster", tiles: [SAT], tileSize: 256, maxzoom: 14, attribution: SAT_CREDIT } },
   layers: [{ id: "bg", type: "background", paint: { "background-color": "#cdb488" } },
@@ -191,10 +202,7 @@ export async function mountScene(el, v) {
   map.addControl(new ml.NavigationControl({ visualizePitch: true }), "top-right");
   const blank = id => { if (!map.hasImage(id)) map.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) }); };
   if (map.setMissingStyleImageResolver) map.setMissingStyleImageResolver(blank); else map.on("styleimagemissing", e => blank(e.id));
-  await new Promise((res, rej) => {
-    const t = setTimeout(() => rej(new Error("the 3D view took too long to load")), 20000);
-    map.once("load", () => { clearTimeout(t); res(); });
-  });
+  await ready(map);
   map.addSource("dem", { type: "raster-dem", tiles: [DEM], encoding: "terrarium", tileSize: 256, maxzoom: 13 });
   map.addSource("dem-hs", { type: "raster-dem", tiles: [DEM], encoding: "terrarium", tileSize: 256, maxzoom: 13 });
   const firstSymbol = map.getStyle().layers.find(l => l.type === "symbol")?.id;
