@@ -1,0 +1,169 @@
+{
+ "loves": [
+  {
+   "id": "landmark",
+   "img": "wizard/landmark.webp",
+   "credit": {
+    "author": "Nealt",
+    "license": "CC BY-SA 3.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/3.0",
+    "page": "https://commons.wikimedia.org/wiki/File:Dubai_Fountain_7.JPG",
+    "where": "Dubai Fountain (evening and afternoon shows)"
+   }
+  },
+  {
+   "id": "culture",
+   "img": "wizard/culture.webp",
+   "credit": {
+    "author": "Kaulike2b",
+    "license": "CC BY-SA 4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+    "page": "https://commons.wikimedia.org/wiki/File:Al_Jahili_Fort_Innenhof.jpg",
+    "where": "Al Jahili Fort"
+   }
+  },
+  {
+   "id": "museum",
+   "img": "wizard/museum.webp",
+   "credit": {
+    "author": "Boubloub",
+    "license": "CC BY-SA 4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+    "page": "https://commons.wikimedia.org/wiki/File:LouvreAD_tree.jpg",
+    "where": "Louvre Abu Dhabi"
+   }
+  },
+  {
+   "id": "desert",
+   "img": "wizard/desert.webp",
+   "credit": {
+    "author": "Nepenthes",
+    "license": "CC BY-SA 3.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/3.0",
+    "page": "https://commons.wikimedia.org/wiki/File:Moreeb001.jpg",
+    "where": "Moreeb Dune (Tal Moreeb)"
+   }
+  },
+  {
+   "id": "mountain",
+   "img": "wizard/mountain.webp",
+   "credit": {
+    "author": "Chuck202",
+    "license": "CC BY-SA 4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "page": "https://commons.wikimedia.org/wiki/File:A_view_of_the_Hatta_Mountains_in_Hatta_Dam.jpg",
+    "where": "Hatta Dam, Dubai"
+   }
+  },
+  {
+   "id": "beach",
+   "img": "wizard/beach.webp",
+   "credit": {
+    "author": "IvaTheCat",
+    "license": "CC BY-SA 4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+    "page": "https://commons.wikimedia.org/wiki/File:Kite_Beach_with_a_view_of_Burj_Al_Arab.jpg",
+    "where": "Kite Beach"
+   }
+  },
+  {
+   "id": "shopping",
+   "img": "wizard/shopping.webp",
+   "credit": {
+    "author": "Okhtyartist",
+    "license": "CC BY-SA 4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+    "page": "https://commons.wikimedia.org/wiki/File:Spice_Souk_Deira_Dubai.jpg",
+    "where": "Deira Spice Souk"
+   }
+  },
+  {
+   "id": "food",
+   "img": "wizard/food.webp",
+   "credit": {
+    "author": "Slywire",
+    "license": "CC BY-SA 4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+    "page": "https://commons.wikimedia.org/wiki/File:Ripe_Dates_in_the_Al_Ain_Oasis.jpg",
+    "where": "Al Ain Oasis"
+   }
+  },
+  {
+   "id": "themepark",
+   "img": "wizard/themepark.webp",
+   "credit": {
+    "author": "Rokaszil",
+    "license": "CC BY-SA 3.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/3.0",
+    "page": "https://commons.wikimedia.org/wiki/File:Atlantis_Aquapark.JPG",
+    "where": "Aquaventure Waterpark (Atlantis, The Palm)"
+   }
+  },
+  {
+   "id": "nightlife",
+   "img": "wizard/nightlife.webp",
+   "credit": {
+    "author": "Roxy3115",
+    "license": "CC BY-SA 4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+    "page": "https://commons.wikimedia.org/wiki/File:The_Ain_Dubai.jpg",
+    "where": "Bluewaters Island"
+   }
+  },
+  {
+   "id": "nature",
+   "img": "wizard/nature.webp",
+   "credit": {
+    "author": "Vicharam",
+    "license": "CC BY-SA 3.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/3.0",
+    "page": "https://commons.wikimedia.org/wiki/File:A_view_from_Rasal_khore_wildlife_sanctuary.JPG",
+    "where": "Ras Al Khor Wildlife Sanctuary"
+   }
+  },
+  {
+   "id": "photo",
+   "img": "wizard/photo.webp",
+   "credit": {
+    "author": "Mansour mohsen",
+    "license": "CC BY-SA 4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+    "page": "https://commons.wikimedia.org/wiki/File:1F0A2599.jpg",
+    "where": "Sheikh Zayed Mosque, Fujairah"
+   }
+  },
+  {
+   "id": "adventure",
+   "img": "wizard/adventure.webp",
+   "credit": {
+    "author": "Chrome231",
+    "license": "CC BY-SA 4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "page": "https://commons.wikimedia.org/wiki/File:Hatta_Dam_Kayaking.jpg",
+    "where": "Kayaking at Hatta Dam"
+   }
+  },
+  {
+   "id": "luxury",
+   "img": "wizard/luxury.webp",
+   "credit": {
+    "author": "dconvertini",
+    "license": "CC BY-SA 2.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/2.0",
+    "page": "https://commons.wikimedia.org/wiki/File:The_View_at_the_Palm,_Dubai_-_53384742999.jpg",
+    "where": "The View at The Palm"
+   }
+  },
+  {
+   "id": "local_life",
+   "img": "wizard/local_life.webp",
+   "credit": {
+    "author": "CT Cooper",
+    "license": "Public domain",
+    "license_url": "",
+    "page": "https://commons.wikimedia.org/wiki/File:Dubai_Creek_from_an_abra_3.jpg",
+    "where": "An abra on Dubai Creek"
+   }
+  }
+ ]
+}

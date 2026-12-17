@@ -67,7 +67,7 @@ export function renderResults(state) {
   const { result, data, req } = state;
   const plans = result.plans;
   const pr = { ...defaultPrefs(), ...req.prefs };
-  $("#results-title").textContent = plans.length ? `${plans.length} plans for your ${req.days}-day trip` : "No plan fits all your musts";
+  $("#results-title").textContent = plans.length ? `${plans.length === 1 ? "One plan" : `${plans.length} plans`} for your ${req.days}-day trip` : "No plan fits all your musts";
   $("#results-sub").textContent = plans.length ? `Built from ${result.candidates} candidate itineraries in ${result.ms} ms. Scores are computed from each plan; higher is better.` : "";
   $("#rejected").innerHTML = result.rejected.length ? `<details><summary>${result.rejected.length} candidate${result.rejected.length > 1 ? "s" : ""} dropped because a <b>Must</b> was not met</summary><ul>${result.rejected.slice(0, 12).map(r => `<li>${esc(r.name)}: ${esc(r.why)}</li>`).join("")}</ul></details>` : "";
   $$(".view-toggle button").forEach(b => {
@@ -76,7 +76,7 @@ export function renderResults(state) {
   });
   if (!plans.length) {
     $("#plans").innerHTML = `<div class="card panel empty"><p>None of the candidate plans met every <b>Must</b>. Try turning one Must into Important, or add a day.</p><button class="btn btn-gold" data-go2="2">Adjust settings</button></div>`;
-    $("[data-go2]")?.addEventListener("click", () => document.querySelector('[data-step="2"]').click());
+    $("[data-go2]")?.addEventListener("click", () => document.querySelector('[data-go="2"]')?.click());
     return;
   }
   const dims = radarDims(req.prefs);
