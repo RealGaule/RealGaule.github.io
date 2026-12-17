@@ -66,7 +66,7 @@ export const STYLE = [
 export function readStyle(req, id) {
   const w = req.wz?.style?.[id];
   switch (id) {
-    case "pace": return ["relaxed", "balanced", "packed"].includes(req.pace) ? req.pace : "balanced";
+    case "pace": return req.pace === "packed" ? "packed" : req.pace === "relaxed" || on(req, "relaxed") ? "relaxed" : "balanced";
     case "mornings": return on(req, "late_starts") ? "late" : w === "early" ? "early" : "any";
     case "base": return on(req, "few_moves") ? "one" : on(req, "coverage") ? "roam" : "any";
     case "crowds": return on(req, "offbeat") ? "gems" : w === "famous" && on(req, "landmark") ? "famous" : "both";
@@ -204,7 +204,7 @@ export function styleWords(req) {
   const m = readStyle(req, "mornings"); if (m === "late") w.push({ step: "style", t: "late starts" }); if (m === "early") w.push({ step: "style", t: "early starts" });
   const b = readStyle(req, "base"); if (b === "one") w.push({ step: "style", t: "one base" }); if (b === "roam") w.push({ step: "style", t: "several emirates" });
   const c = readStyle(req, "crowds"); if (c === "gems") w.push({ step: "style", t: "hidden gems" }); if (c === "famous") w.push({ step: "style", t: "the famous sights" });
-  const d = readStyle(req, "drinks"); if (d === "none") w.push({ step: "style", t: "alcohol-free" }); if (d === "some") w.push({ step: "style", t: "a drink some evenings" });
+  const d = readStyle(req, "drinks"); if (d === "none") w.push({ step: "style", t: "alcohol-free evenings" }); if (d === "some") w.push({ step: "style", t: "a drink some evenings" });
   return w;
 }
 
