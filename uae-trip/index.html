@@ -28,6 +28,7 @@
     <nav class="nav" aria-label="Main">
       <a href="#planner" class="hide-sm">Plan a trip</a>
       <a href="#explore" class="hide-sm">Explore</a>
+      <a href="#gallery" class="hide-sm">3D gallery</a>
       <a href="#how" class="hide-sm">How it works</a>
       <a href="#sources" class="hide-sm">Data</a>
       <label class="sr-only" for="currency">Currency</label>
@@ -222,6 +223,29 @@
   </div>
 </section>
 
+<section class="gallery" id="gallery">
+  <div class="wrap">
+    <div class="divider"><i data-lucide="star"></i></div>
+    <h2>The Emirates in 3D</h2>
+    <p class="muted" style="max-width:52em">Turn the landmarks, heritage sites and landscapes of the Emirates in 3D. Real drone and survey scans of ancient sites, models of the icons, and the mountains, dunes and coast in true relief.</p>
+    <div class="chips" id="g-filters" aria-label="Filter the gallery"></div>
+    <div class="g-grid" id="g-grid"></div>
+  </div>
+  <dialog class="g-dialog" id="g-dialog" aria-labelledby="g-title">
+    <div class="g-head"><div><h3 id="g-title"></h3><span class="muted small" id="g-where"></span></div><button class="navbtn" id="g-close" aria-label="Close"><i data-lucide="x"></i></button></div>
+    <div class="g-body">
+      <div class="g-view" id="g-view"></div>
+      <aside class="g-side">
+        <p id="g-caption"></p>
+        <p class="g-note small" id="g-note" hidden></p>
+        <div class="g-actions" id="g-actions"></div>
+        <p class="small muted g-credit" id="g-credit"></p>
+        <p class="small muted">Drag to turn, scroll or pinch to zoom.</p>
+      </aside>
+    </div>
+  </dialog>
+</section>
+
 <section class="how" id="how">
   <div class="wrap">
     <div class="divider"><i data-lucide="star"></i></div>
@@ -245,6 +269,7 @@
       <p id="data-note">Facts were compiled from official sites, the emirates' tourism boards and reputable news outlets. Opening hours and prices change often — always check before you go.</p>
       <p>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors; map tiles from openstreetmap.org. Photos from Wikimedia Commons, credited on each place.</p>
       <p>3D views: relief from <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">AWS Terrain Tiles</a> (SRTM, GMTED, ETOPO1 and others); 3D base map from <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> (© OpenMapTiles, OpenStreetMap); emirate outlines from <a href="https://www.geoboundaries.org" target="_blank" rel="noopener">geoBoundaries</a> (OpenStreetMap, ODbL). Built with <a href="https://maplibre.org" target="_blank" rel="noopener">MapLibre GL</a> (BSD) and <a href="https://threejs.org" target="_blank" rel="noopener">three.js</a> (MIT).</p>
+      <p>3D gallery: satellite imagery from <a href="https://cloudless.eox.at" target="_blank" rel="noopener">EOxCloudless</a> by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2025, CC BY-NC-SA 4.0). Models from <a href="https://sketchfab.com" target="_blank" rel="noopener">Sketchfab</a> under Creative Commons licences, credited in each view; heritage scans by Global Digital Heritage (CC BY-NC 4.0). The Burj Khalifa and Grand Mosque models are fan-made, not official.</p>
       <p class="small">Rihla is an independent, non-commercial project. It is not affiliated with any government, tourism board or business listed. Not travel or safety advice.</p>
     </div>
     <div><h4>Official sources</h4><ul>

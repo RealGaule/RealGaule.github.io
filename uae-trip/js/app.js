@@ -6,6 +6,7 @@ import { parseWishes, k2Online } from "./k2.js";
 import { renderResults } from "./ui/results.js";
 import { openDetail, closeDetail } from "./ui/detail.js";
 import { setupExplore } from "./ui/explore.js";
+import { setupGallery } from "./ui/gallery.js";
 
 const today = new Date();
 const iso = d => d.toISOString().slice(0, 10);
@@ -48,6 +49,7 @@ async function boot() {
   wireSteps();
   setupCredits();
   setupExplore(state);
+  setupGallery(state);
   k2Online().then(ok => { state.k2 = ok; document.documentElement.classList.toggle("k2-on", ok); });
   // the 3D relief loads after the page is usable; the painted scene stays if it cannot
   const idle = window.requestIdleCallback || (f => setTimeout(f, 600));

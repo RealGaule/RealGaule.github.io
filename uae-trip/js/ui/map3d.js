@@ -162,3 +162,55 @@ export async function mount3D(el, bar, plan, state) {
   setFocus(null);
   return { map, destroy() { flying = null; try { map.remove(); } catch { /* already gone */ } } };
 }
+
+// A single place seen in 3D: the camera circles slowly until the visitor takes over (gallery).
+const SAT = "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2025_3857/default/g/{z}/{y}/{x}.jpg";
+export const SAT_CREDIT = 'Imagery: <a href="https://cloudless.eox.at" target="_blank" rel="noopener">EOxCloudless</a> by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2025), CC BY-NC-SA 4.0';
+// satellite imagery draped on the relief, no roads or labels: the landscape as it looks
+const satStyle = () => ({
+  version: 8,
+  sources: { sat: { type: "raster", tiles: [SAT], tileSize: 256, maxzoom: 14, attribution: SAT_CREDIT } },
+  layers: [{ id: "bg", type: "background", paint: { "background-color": "#cdb488" } },
+    { id: "sat", type: "raster", source: "sat", paint: { "raster-contrast": 0.08, "raster-saturation": 0.08, "raster-fade-duration": 200 } }],
+});
+
+export async function mountScene(el, v) {
+  const ml = await lib();
+  const dark = isDark();
+  const sat = v.style !== "map";
+  const map = new ml.Map({
+    container: el, style: sat ? satStyle() : dark ? STYLE.dark : STYLE.light, center: v.center, zoom: v.zoom, pitch: v.pitch, bearing: v.bearing, maxPitch: 80,
+    attributionControl: { compact: true, customAttribution: 'Relief: <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">AWS Terrain Tiles</a>' + (sat ? "" : ' · <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a>') },
+  });
+  map.addControl(new ml.NavigationControl({ visualizePitch: true }), "top-right");
+  const blank = id => { if (!map.hasImage(id)) map.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) }); };
+  if (map.setMissingStyleImageResolver) map.setMissingStyleImageResolver(blank); else map.on("styleimagemissing", e => blank(e.id));
+  await new Promise((res, rej) => {
+    const t = setTimeout(() => rej(new Error("the 3D view took too long to load")), 20000);
+    map.once("load", () => { clearTimeout(t); res(); });
+  });
+  map.addSource("dem", { type: "raster-dem", tiles: [DEM], encoding: "terrarium", tileSize: 256, maxzoom: 13 });
+  map.addSource("dem-hs", { type: "raster-dem", tiles: [DEM], encoding: "terrarium", tileSize: 256, maxzoom: 13 });
+  const firstSymbol = map.getStyle().layers.find(l => l.type === "symbol")?.id;
+  map.addLayer({ id: "rihla-hills", type: "hillshade", source: "dem-hs",
+    paint: sat ? { "hillshade-exaggeration": 0.3, "hillshade-shadow-color": "#2a1a10", "hillshade-highlight-color": "#fff6e0", "hillshade-accent-color": "#5b3a29" }
+      : { "hillshade-exaggeration": 0.75, "hillshade-shadow-color": dark ? "#05060c" : "#5b3a29", "hillshade-highlight-color": dark ? "#3a4270" : "#fff3d1", "hillshade-accent-color": dark ? "#141a33" : "#a86c3d" } }, firstSymbol);
+  map.setTerrain({ source: "dem", exaggeration: v.exaggeration || 1.5 });
+  try {
+    map.setSky(dark
+      ? { "sky-color": "#0d1430", "horizon-color": "#3a3a6a", "fog-color": "#1a1f3a", "sky-horizon-blend": 0.6, "horizon-fog-blend": 0.5, "fog-ground-blend": 0.3 }
+      : { "sky-color": "#2a3a78", "horizon-color": "#f0b27a", "fog-color": "#f6dcae", "sky-horizon-blend": 0.55, "horizon-fog-blend": 0.6, "fog-ground-blend": 0.25 });
+  } catch { /* style without sky */ }
+  // slow orbit; stops for good once the visitor drags, zooms or rotates
+  let spinning = !reduce(), alive = true, last = performance.now();
+  const stopSpin = () => { spinning = false; };
+  for (const ev of ["dragstart", "zoomstart", "rotatestart", "pitchstart", "wheel", "touchstart"]) map.on(ev, e => { if (e.originalEvent) stopSpin(); });
+  const tick = now => {
+    if (!alive) return;
+    if (spinning && !document.hidden) { map.setBearing(map.getBearing() + (now - last) * 0.004); }
+    last = now;
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  return { map, destroy() { alive = false; try { map.remove(); } catch { /* gone */ } } };
+}

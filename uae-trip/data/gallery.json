@@ -1,0 +1,351 @@
+[
+ {
+  "id": "burj-khalifa",
+  "kind": "model",
+  "title": "Burj Khalifa",
+  "where": "Downtown Dubai",
+  "group": "landmark",
+  "poi": "dxb-burj-khalifa",
+  "caption": "At 828 m, the world's tallest building since 2010. The At the Top decks are on levels 124, 125 and 148.",
+  "note": "Fan-made model shared on Sketchfab, not an official model of the building.",
+  "model": "models/burj-khalifa.glb",
+  "poster": "gallery/burj-khalifa.webp",
+  "view": {
+   "polar": 80,
+   "targetY": 0.62,
+   "distance": 0.78
+  },
+  "credit": {
+   "name": "( FREE ) Burj Khalifa Dubai",
+   "author": "SDC PERFORMANCE™️",
+   "author_url": "https://sketchfab.com/Lambo_SC04",
+   "url": "https://sketchfab.com/3d-models/free-burj-khalifa-dubai-c1d6f5884c9c4a56b8d8f9c5555f1902",
+   "license": "CC Attribution",
+   "license_url": "http://creativecommons.org/licenses/by/4.0/"
+  }
+ },
+ {
+  "id": "grand-mosque",
+  "kind": "model",
+  "title": "Sheikh Zayed Grand Mosque",
+  "where": "Abu Dhabi",
+  "group": "landmark",
+  "poi": "auh-sheikh-zayed-grand-mosque",
+  "caption": "Opened in 2007, with 82 domes and four minarets about 107 m tall. Visits are free; modest dress is required.",
+  "note": "Fan-made model shared on Sketchfab, not an official model of the building. Shape only, without the marble and gold detail.",
+  "model": "models/grand-mosque.glb",
+  "poster": "gallery/grand-mosque.webp",
+  "view": {
+   "polar": 60,
+   "azimuth": 35,
+   "distance": 0.62,
+   "targetY": 0.6,
+   "exposure": 0.72
+  },
+  "credit": {
+   "name": "Sheikh Zayed Mosque",
+   "author": "rizariyaz145",
+   "author_url": "https://sketchfab.com/rizariyaz145",
+   "url": "https://sketchfab.com/3d-models/sheikh-zayed-mosque-67c1e0727de44c9082d5c8987e1ffb62",
+   "license": "CC Attribution",
+   "license_url": "http://creativecommons.org/licenses/by/4.0/"
+  }
+ },
+ {
+  "id": "fossil-rock",
+  "kind": "model",
+  "title": "Fossil Rock",
+  "where": "Mleiha, Sharjah",
+  "group": "nature",
+  "poi": "shj-mleiha-desert-fossil-rock",
+  "caption": "A limestone outcrop full of marine fossils rising from the red dunes near Mleiha. Built from 55 drone photos.",
+  "note": null,
+  "model": "models/fossil-rock.glb",
+  "poster": "gallery/fossil-rock.webp",
+  "view": {
+   "polar": 58,
+   "azimuth": 20,
+   "distance": 0.66
+  },
+  "credit": {
+   "name": "Fossil Rock in Dubai",
+   "author": "munnerley",
+   "author_url": "https://sketchfab.com/munnerley",
+   "url": "https://sketchfab.com/3d-models/fossil-rock-in-dubai-0fbd27c662134e02a5a65aac2e9fe227",
+   "license": "CC Attribution",
+   "license_url": "http://creativecommons.org/licenses/by/4.0/"
+  }
+ },
+ {
+  "id": "mleiha-palace",
+  "kind": "model",
+  "title": "Fortified palace at Mleiha",
+  "where": "Mleiha, Sharjah",
+  "group": "heritage",
+  "poi": "shj-mleiha-archaeological-centre",
+  "caption": "Mleiha grew into a trading city from about 300 BCE. This scan shows the excavated walls of its fortified palace.",
+  "note": null,
+  "model": "models/mleiha-palace.glb",
+  "poster": "gallery/mleiha-palace.webp",
+  "view": {
+   "polar": 52,
+   "azimuth": 30,
+   "distance": 0.68
+  },
+  "credit": {
+   "name": "Fortified Palace at Mleiha (Sharjah, U.A.E)",
+   "author": "Global Digital Heritage and GDH-Afrika",
+   "author_url": "https://sketchfab.com/GlobalDigitalHeritage",
+   "url": "https://sketchfab.com/3d-models/fortified-palace-at-mleiha-sharjah-uae-3c7f116b577c45db90ea59378358ca82",
+   "license": "CC Attribution-NonCommercial",
+   "license_url": "http://creativecommons.org/licenses/by-nc/4.0/"
+  }
+ },
+ {
+  "id": "buhais-tomb",
+  "kind": "model",
+  "title": "Bronze Age tomb, Jebel Buhais",
+  "where": "Near Mleiha, Sharjah",
+  "group": "heritage",
+  "poi": "shj-mleiha-archaeological-centre",
+  "caption": "A circular above-ground tomb from the Hafit period, some 5,000 years old, on the slopes of Jebel Buhais.",
+  "note": null,
+  "model": "models/buhais-tomb.glb",
+  "poster": "gallery/buhais-tomb.webp",
+  "view": {
+   "polar": 52,
+   "azimuth": 30,
+   "distance": 0.62
+  },
+  "credit": {
+   "name": "Tomb BHS 63 - Jebel Al-Buhais (Sharjah, U.A.E.)",
+   "author": "Global Digital Heritage and GDH-Afrika",
+   "author_url": "https://sketchfab.com/GlobalDigitalHeritage",
+   "url": "https://sketchfab.com/3d-models/tomb-bhs-63-jebel-al-buhais-sharjah-uae-9367ee7a75104dcdb63468dc5005afeb",
+   "license": "CC Attribution-NonCommercial",
+   "license_url": "http://creativecommons.org/licenses/by-nc/4.0/"
+  }
+ },
+ {
+  "id": "fili-fort",
+  "kind": "model",
+  "title": "East Fort at Fili",
+  "where": "Fili, Sharjah",
+  "group": "heritage",
+  "poi": null,
+  "caption": "A small mud-brick fort, probably from the late 18th century, that guarded the village of Fili in the Sharjah interior.",
+  "note": null,
+  "model": "models/fili-fort.glb",
+  "poster": "gallery/fili-fort.webp",
+  "view": {
+   "polar": 60,
+   "azimuth": 40,
+   "distance": 0.4
+  },
+  "credit": {
+   "name": "East Fort at Fili, Sharjah, UAE",
+   "author": "Global Digital Heritage and GDH-Afrika",
+   "author_url": "https://sketchfab.com/GlobalDigitalHeritage",
+   "url": "https://sketchfab.com/3d-models/east-fort-at-fili-sharjah-uae-85eeb6d1e6084ee1856b4d3b04892d30",
+   "license": "CC Attribution-NonCommercial",
+   "license_url": "http://creativecommons.org/licenses/by-nc/4.0/"
+  }
+ },
+ {
+  "id": "melaha-petroglyph",
+  "kind": "model",
+  "title": "Rock carvings of Khatm Al Melaha",
+  "where": "Kalba, Sharjah",
+  "group": "heritage",
+  "poi": null,
+  "caption": "Human figures, goats and ibexes carved into the rock near Kalba on the east coast; motifs found across the region.",
+  "note": null,
+  "model": "models/melaha-petroglyph.glb",
+  "poster": "gallery/melaha-petroglyph.webp",
+  "view": {
+   "polar": 55,
+   "azimuth": 10,
+   "distance": 0.72
+  },
+  "credit": {
+   "name": "Petroglyph J6, Khatm Al Melaha, Kalba, Sharjah",
+   "author": "Global Digital Heritage and GDH-Afrika",
+   "author_url": "https://sketchfab.com/GlobalDigitalHeritage",
+   "url": "https://sketchfab.com/3d-models/petroglyph-j6-khatm-al-melaha-kalba-sharjah-72f2336c38c849b68b79272dd51495bb",
+   "license": "CC Attribution-NonCommercial",
+   "license_url": "http://creativecommons.org/licenses/by-nc/4.0/"
+  }
+ },
+ {
+  "id": "dhow",
+  "kind": "model",
+  "title": "Dhow",
+  "where": "Dubai Creek and Ajman",
+  "group": "heritage",
+  "poi": "dxb-creek-dhow-cruise",
+  "caption": "The wooden trading boat of the Gulf. Ride one on Dubai Creek, or watch them being built at Ajman's dhow yard.",
+  "note": "Illustrative model of a dhow, not a specific boat.",
+  "model": "models/dhow.glb",
+  "poster": "gallery/dhow.webp",
+  "view": {
+   "polar": 82,
+   "azimuth": 18,
+   "distance": 0.85
+  },
+  "credit": {
+   "name": "Dhow",
+   "author": "gogiart",
+   "author_url": "https://sketchfab.com/agt14032013",
+   "url": "https://sketchfab.com/3d-models/dhow-5217bd7dffdf4928823e5e489e40617c",
+   "license": "CC Attribution",
+   "license_url": "http://creativecommons.org/licenses/by/4.0/"
+  }
+ },
+ {
+  "id": "t-jebel-jais",
+  "kind": "terrain",
+  "title": "Jebel Jais",
+  "where": "Ras Al Khaimah",
+  "group": "nature",
+  "poi": "rak-jebel-jais-viewing-deck",
+  "caption": "The UAE's highest mountain, close to 1,900 m on the Emirati side, with a road that winds up to the viewing deck.",
+  "note": null,
+  "poster": "gallery/t-jebel-jais.webp",
+  "view": {
+   "center": [
+    56.14,
+    25.94
+   ],
+   "zoom": 10.9,
+   "pitch": 62,
+   "bearing": 95,
+   "exaggeration": 1.3
+  }
+ },
+ {
+  "id": "t-jebel-hafeet",
+  "kind": "terrain",
+  "title": "Jebel Hafeet",
+  "where": "Al Ain",
+  "group": "nature",
+  "poi": "ain-jebel-hafeet",
+  "caption": "A lone ridge about 1,240 m high on the border with Oman; the road to the top has some 60 bends.",
+  "note": null,
+  "poster": "gallery/t-jebel-hafeet.webp",
+  "view": {
+   "center": [
+    55.775,
+    24.06
+   ],
+   "zoom": 11.4,
+   "pitch": 62,
+   "bearing": 160,
+   "exaggeration": 1.5
+  }
+ },
+ {
+  "id": "t-hatta",
+  "kind": "terrain",
+  "title": "Hatta",
+  "where": "Dubai (Hajar Mountains)",
+  "group": "nature",
+  "poi": "dxb-hatta-dam-kayaking",
+  "caption": "A green-water dam lake among the Hajar Mountains, with kayaking, trails and a heritage village.",
+  "note": null,
+  "poster": "gallery/t-hatta.webp",
+  "view": {
+   "center": [
+    56.135,
+    24.805
+   ],
+   "zoom": 12.6,
+   "pitch": 68,
+   "bearing": 30,
+   "exaggeration": 1.5
+  }
+ },
+ {
+  "id": "t-wadi-shawka",
+  "kind": "terrain",
+  "title": "Wadi Shawka",
+  "where": "Ras Al Khaimah",
+  "group": "nature",
+  "poi": "rak-wadi-shawka",
+  "caption": "A rocky valley and dam in the mountains of Ras Al Khaimah, popular for short hikes in the cool months.",
+  "note": null,
+  "poster": "gallery/t-wadi-shawka.webp",
+  "view": {
+   "center": [
+    56.04,
+    25.1
+   ],
+   "zoom": 12.3,
+   "pitch": 68,
+   "bearing": 60,
+   "exaggeration": 1.5
+  }
+ },
+ {
+  "id": "t-palm",
+  "kind": "terrain",
+  "title": "Palm Jumeirah",
+  "where": "Dubai",
+  "group": "nature",
+  "poi": "dxb-the-view-at-the-palm",
+  "caption": "The palm-shaped island built out into the Gulf, with its crescent breakwater. Best seen from above.",
+  "note": null,
+  "poster": "gallery/t-palm.webp",
+  "view": {
+   "center": [
+    55.135,
+    25.118
+   ],
+   "zoom": 12.4,
+   "pitch": 55,
+   "bearing": -25,
+   "exaggeration": 1.0
+  }
+ },
+ {
+  "id": "t-moreeb",
+  "kind": "terrain",
+  "title": "Moreeb Dune",
+  "where": "Liwa, Abu Dhabi",
+  "group": "nature",
+  "poi": "auh-moreeb-dune",
+  "caption": "One of the tallest dunes in the world, around 300 m, at the edge of the Empty Quarter.",
+  "note": null,
+  "poster": "gallery/t-moreeb.webp",
+  "view": {
+   "center": [
+    53.787,
+    22.99
+   ],
+   "zoom": 13.0,
+   "pitch": 74,
+   "bearing": 200,
+   "exaggeration": 3.0
+  }
+ },
+ {
+  "id": "t-khor-fakkan",
+  "kind": "terrain",
+  "title": "Khor Fakkan",
+  "where": "Sharjah (east coast)",
+  "group": "nature",
+  "poi": "shj-khor-fakkan-beach-corniche",
+  "caption": "A bay between the Hajar Mountains and the Gulf of Oman, with a corniche, beach and an amphitheatre waterfall.",
+  "note": null,
+  "poster": "gallery/t-khor-fakkan.webp",
+  "view": {
+   "center": [
+    56.34,
+    25.345
+   ],
+   "zoom": 12.6,
+   "pitch": 66,
+   "bearing": -70,
+   "exaggeration": 1.5
+  }
+ }
+]

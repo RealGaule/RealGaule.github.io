@@ -1,5 +1,6 @@
 // Rihla — "Explore": browse every place with filters, a map and quick "add to my trip".
 import { $, $$, esc, icons, money, moneyRange, toast, EMIRATE, CAT_ICON, store } from "../util.js";
+import { galleryFor } from "./gallery.js";
 
 const CATS = ["landmark", "culture", "museum", "desert", "mountain", "beach", "nature", "adventure", "themepark", "shopping", "food", "nightlife", "park", "viewpoint"];
 const CAT_LABEL = { landmark: "Landmarks", culture: "Culture", museum: "Museums", desert: "Desert", mountain: "Mountains", beach: "Beaches",
@@ -75,12 +76,14 @@ function render(state) {
         <div class="tools" style="margin-top:6px">
           ${(p.status === "open" || p.status === "seasonal") ? `<button class="icon-btn" data-add="${p.id}" ${mine.has(p.id) ? "disabled" : ""}><i data-lucide="${mine.has(p.id) ? "check" : "plus"}"></i>${mine.has(p.id) ? "In my must-sees" : "Must-see"}</button>` : ""}
           ${p.url ? `<a class="icon-btn" href="${esc(p.url)}" target="_blank" rel="noopener"><i data-lucide="external-link"></i>Website</a>` : ""}
+          ${galleryFor(p.id) ? `<button class="icon-btn" data-g3d="${p.id}"><i data-lucide="box"></i>3D view</button>` : ""}
           <a class="icon-btn" href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}" target="_blank" rel="noopener"><i data-lucide="navigation"></i>Map</a>
           ${p.sources?.[0] ? `<a class="icon-btn" href="${esc(p.sources[0].url)}" target="_blank" rel="noopener" title="${esc(p.sources[0].title || "")}"><i data-lucide="book-open"></i>Source</a>` : ""}
         </div>
       </div></article>`;
   }).join("") + (items.length > 80 ? `<p class="muted small">Showing 80 of ${items.length}. Narrow the filters to see more.</p>` : "");
   icons();
+  $$("#ex-list [data-g3d]").forEach(b => b.addEventListener("click", () => window.dispatchEvent(new CustomEvent("rihla-open-gallery", { detail: b.dataset.g3d }))));
   $$("#ex-list [data-add]").forEach(b => b.addEventListener("click", () => {
     if (!state.req.mustSee.includes(b.dataset.add)) state.req.mustSee.push(b.dataset.add);
     store.set("req", state.req);
