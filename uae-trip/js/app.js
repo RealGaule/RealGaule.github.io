@@ -49,6 +49,9 @@ async function boot() {
   setupCredits();
   setupExplore(state);
   k2Online().then(ok => { state.k2 = ok; document.documentElement.classList.toggle("k2-on", ok); });
+  // the 3D relief loads after the page is usable; the painted scene stays if it cannot
+  const idle = window.requestIdleCallback || (f => setTimeout(f, 600));
+  idle(() => import("./ui/hero3d.js").then(m => m.initHero3D()).catch(e => console.warn("3D hero:", e.message)), { timeout: 2500 });
   window.addEventListener("rihla-req", () => { renderPicked("must", "mustSee"); });
   if (state.pendingAutoPlan) { state.pendingAutoPlan = false; buildPlans(); }
   else go(state.step || 1, false);

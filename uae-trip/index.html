@@ -65,8 +65,8 @@
       </div>
       <div class="hero-stats" id="hero-stats"></div>
     </div>
-    <div class="hero-art" aria-hidden="true">
-      <svg viewBox="0 0 400 440">
+    <div class="hero-art">
+      <svg viewBox="0 0 400 440" aria-hidden="true">
         <defs>
           <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d2550"/><stop offset=".45" stop-color="#8a4f5f"/><stop offset=".72" stop-color="#e08a52"/><stop offset="1" stop-color="#f6cf7f"/></linearGradient>
           <linearGradient id="d1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e8b86a"/><stop offset="1" stop-color="#c7863f"/></linearGradient>
@@ -80,6 +80,7 @@
           <rect width="400" height="440" fill="url(#sky)"/>
           <rect width="400" height="200" fill="url(#stars)"/>
           <path d="M262 72a26 26 0 1 0 20 42 22 22 0 1 1-20-42z" fill="#f8e7b8"/>
+          <g id="hero-scene">
           <circle cx="200" cy="300" r="46" fill="#ffd98a" opacity=".95"/>
           <!-- skyline -->
           <g fill="#2a1e33" opacity=".9">
@@ -96,6 +97,7 @@
           <g fill="#3a2318">
             <path d="M296 352c3-6 9-6 11-1l3-6c2-3 6-3 7 1l1 6h3l1 9h-2l-1-6-2 6h-2v-7h-8l-1 7h-2l-1-7-3 7h-2z"/>
             <path d="M322 350c3-6 9-6 11-1l3-6c2-3 6-3 7 1l1 6h3l1 9h-2l-1-6-2 6h-2v-7h-8l-1 7h-2l-1-7-3 7h-2z"/>
+          </g>
           </g>
         </g>
         <g fill="#b0802a"><path d="M200 0l5 8-5 8-5-8z"/></g>
@@ -242,6 +244,7 @@
       <h4>About the data</h4>
       <p id="data-note">Facts were compiled from official sites, the emirates' tourism boards and reputable news outlets. Opening hours and prices change often — always check before you go.</p>
       <p>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors; map tiles from openstreetmap.org. Photos from Wikimedia Commons, credited on each place.</p>
+      <p>3D views: relief from <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">AWS Terrain Tiles</a> (SRTM, GMTED, ETOPO1 and others); 3D base map from <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> (© OpenMapTiles, OpenStreetMap); emirate outlines from <a href="https://www.geoboundaries.org" target="_blank" rel="noopener">geoBoundaries</a> (OpenStreetMap, ODbL). Built with <a href="https://maplibre.org" target="_blank" rel="noopener">MapLibre GL</a> (BSD) and <a href="https://threejs.org" target="_blank" rel="noopener">three.js</a> (MIT).</p>
       <p class="small">Rihla is an independent, non-commercial project. It is not affiliated with any government, tourism board or business listed. Not travel or safety advice.</p>
     </div>
     <div><h4>Official sources</h4><ul>

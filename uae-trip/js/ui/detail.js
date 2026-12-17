@@ -5,14 +5,15 @@ import { DIMENSIONS, defaultPrefs } from "../engine/dims.js";
 import { radarSVG, radarDims, whyText, planFacts } from "./results.js";
 import { narrate, editPlan, guardText, k2Online } from "../k2.js";
 
-let map = null, layers = [];
+let map = null, layers = [], ctl3d = null;
+let mapMode = store.get("mapMode", "2d");
 let tab = "itinerary";
 const shortName = n => n.split(/\s[—–-]\s|\s\(/)[0].trim();
 
 // ------------------------------------------------------------------ open / close
 export function closeDetail() {
   const d = $("#detail");
-  if (d && !d.hidden) { d.hidden = true; d.innerHTML = ""; if (map) { map.remove(); map = null; } }
+  if (d && !d.hidden) { d.hidden = true; d.innerHTML = ""; if (map) { map.remove(); map = null; } ctl3d?.destroy(); ctl3d = null; }
 }
 
 export function openDetail(state, plan, { keepTab = false } = {}) {
@@ -23,6 +24,7 @@ export function openDetail(state, plan, { keepTab = false } = {}) {
   const el = $("#detail");
   el.hidden = false;
   if (map) { map.remove(); map = null; }
+  ctl3d?.destroy(); ctl3d = null;
   const { data, req } = state;
   const f = planFacts(plan, data);
   const edits = (state.edits ||= {})[plan.key];
@@ -47,7 +49,10 @@ export function openDetail(state, plan, { keepTab = false } = {}) {
     <div class="detail-layout">
       <div>
         <div data-tabpanel="itinerary" ${tab !== "itinerary" ? "hidden" : ""}>${itinerary(plan, state)}</div>
-        <div data-tabpanel="map" ${tab !== "map" ? "hidden" : ""}><div id="map" role="region" aria-label="Map of the plan"></div><div class="map-legend" id="map-legend"></div></div>
+        <div data-tabpanel="map" ${tab !== "map" ? "hidden" : ""}>
+          <div class="map-mode no-print" role="group" aria-label="Map type"><button data-mode="2d" aria-pressed="true"><i data-lucide="map"></i>Map</button><button data-mode="3d" aria-pressed="false"><i data-lucide="mountain"></i>3D terrain</button></div>
+          <div id="map" role="region" aria-label="Map of the plan"></div><div id="map3d" role="region" aria-label="3D terrain map of the plan" hidden></div>
+          <div class="map3d-bar" id="map3d-bar" hidden></div><div class="map-legend" id="map-legend"></div></div>
         <div data-tabpanel="stay" ${tab !== "stay" ? "hidden" : ""}>${stays(plan, state)}</div>
         <div data-tabpanel="budget" ${tab !== "budget" ? "hidden" : ""}>${budget(plan, state)}</div>
         <div data-tabpanel="notes" ${tab !== "notes" ? "hidden" : ""}>${notes(plan, state)}</div>
@@ -88,6 +93,33 @@ function showTab(k, plan, state) {
   $$(".tabs [data-tab]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === k)));
   $$("[data-tabpanel]").forEach(p => (p.hidden = p.dataset.tabpanel !== k));
   if (k === "map") { if (!map) initMap(plan, state); else setTimeout(() => map.invalidateSize(), 50); }
+}
+
+// ------------------------------------------------------------------ 3D terrain view
+async function setMapMode(m, plan, state) {
+  mapMode = m; store.set("mapMode", m);
+  $$(".map-mode [data-mode]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === m)));
+  const two = m === "2d";
+  $("#map").hidden = !two; $("#map-legend").hidden = !two;
+  $("#map3d").hidden = two; $("#map3d-bar").hidden = two;
+  if (two) { ctl3d?.destroy(); ctl3d = null; setTimeout(() => map?.invalidateSize(), 50); return; }
+  if (ctl3d) return;
+  const box = $("#map3d");
+  box.innerHTML = `<div class="empty"><span class="spinner"></span> Loading the 3D terrain…</div>`;
+  try {
+    const mod = await import("./map3d.js");
+    if (!mod.webglOK()) throw new Error("this browser has no WebGL");
+    box.innerHTML = "";
+    const c = await mod.mount3D(box, $("#map3d-bar"), plan, state);
+    if (state.openPlan !== plan || mapMode !== "3d" || !box.isConnected) { c.destroy(); return; }
+    ctl3d = c;
+  } catch (e) {
+    if (!box.isConnected) return;
+    toast(`3D view unavailable (${e.message}); showing the flat map.`);
+    store.set("mapMode", "2d");
+    setMapMode("2d", plan, state);
+    mapMode = "2d";
+  }
 }
 
 // ------------------------------------------------------------------ itinerary
@@ -279,6 +311,8 @@ function initMap(plan, state) {
     on ? map.removeLayer(g) : g.addTo(map);
   }));
   setTimeout(() => map.invalidateSize(), 60);
+  $$(".map-mode [data-mode]").forEach(b => b.addEventListener("click", () => setMapMode(b.dataset.mode, plan, state)));
+  if (mapMode === "3d") setMapMode("3d", plan, state);
 }
 
 // ------------------------------------------------------------------ editing
