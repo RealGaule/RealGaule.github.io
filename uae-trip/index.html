@@ -29,6 +29,8 @@
       <a href="#planner" class="hide-sm">Plan a trip</a>
       <a href="#explore" class="hide-sm">Explore</a>
       <a href="#gallery" class="hide-sm">3D gallery</a>
+      <a href="#globe" class="hide-sm">Flights</a>
+      <a href="#transit" class="hide-sm">Transport</a>
       <a href="#how" class="hide-sm">How it works</a>
       <a href="#sources" class="hide-sm">Data</a>
       <label class="sr-only" for="currency">Currency</label>
@@ -246,6 +248,50 @@
   </dialog>
 </section>
 
+<section class="globe-sec" id="globe">
+  <div class="wrap">
+    <div class="globe-head">
+      <div>
+        <div class="eyebrow"><i data-lucide="globe-2" style="width:15px;height:15px"></i> The world, one flight away</div>
+        <h2>Flights into the Emirates</h2>
+        <p>Dubai and Abu Dhabi are among the best-connected places on Earth. Find your city, see who flies it, and watch where Rihla's visitors come from.</p>
+      </div>
+      <div class="globe-tabs" id="globe-tabs" role="tablist">
+        <button role="tab" data-mode="flights" aria-selected="true"><i data-lucide="plane"></i> Direct flights</button>
+        <button role="tab" data-mode="visitors" aria-selected="false"><i data-lucide="users"></i> Our visitors</button>
+      </div>
+    </div>
+    <div class="globe-body">
+      <div class="globe-stage" id="globe-stage"><div class="globe-empty"><span class="spinner"></span> Loading the globe…</div></div>
+      <aside class="globe-side" id="globe-side"></aside>
+    </div>
+  </div>
+</section>
+
+<section class="transit" id="transit">
+  <div class="wrap">
+    <div class="divider"><i data-lucide="star"></i></div>
+    <h2>Getting around by public transport</h2>
+    <p class="muted" style="max-width:52em">Every metro, tram, water-bus and bus line in Dubai and Abu Dhabi, with Etihad Rail between them. Hover a line to see its number, or search for a bus.</p>
+    <div class="tr-bar">
+      <div class="globe-tabs tr-city" id="tr-city" role="tablist">
+        <button role="tab" data-city="dxb" aria-selected="true">Dubai</button>
+        <button role="tab" data-city="auh" aria-selected="false">Abu Dhabi</button>
+      </div>
+      <div class="tr-modes" id="tr-modes" aria-label="Show or hide modes"></div>
+    </div>
+    <div class="tr-body">
+      <div class="tr-map" id="tr-map"><div class="empty"><span class="spinner"></span> Loading the map…</div></div>
+      <aside class="tr-side card">
+        <label class="l" for="tr-q">Find a line</label>
+        <input id="tr-q" type="search" placeholder="Bus number, e.g. 8, F38, X28" autocomplete="off">
+        <div class="tr-res" id="tr-res"></div>
+        <div id="tr-facts"></div>
+      </aside>
+    </div>
+  </div>
+</section>
+
 <section class="how" id="how">
   <div class="wrap">
     <div class="divider"><i data-lucide="star"></i></div>
@@ -269,7 +315,8 @@
       <p id="data-note">Facts were compiled from official sites, the emirates' tourism boards and reputable news outlets. Opening hours and prices change often — always check before you go.</p>
       <p>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors; map tiles from openstreetmap.org. Photos from Wikimedia Commons, credited on each place.</p>
       <p>3D views: relief from <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">AWS Terrain Tiles</a> (SRTM, GMTED, ETOPO1 and others); 3D base map from <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> (© OpenMapTiles, OpenStreetMap); emirate outlines from <a href="https://www.geoboundaries.org" target="_blank" rel="noopener">geoBoundaries</a> (OpenStreetMap, ODbL). Built with <a href="https://maplibre.org" target="_blank" rel="noopener">MapLibre GL</a> (BSD) and <a href="https://threejs.org" target="_blank" rel="noopener">three.js</a> (MIT).</p>
-      <p>3D gallery: satellite imagery from <a href="https://cloudless.eox.at" target="_blank" rel="noopener">EOxCloudless</a> by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2025, CC BY-NC-SA 4.0). Models from <a href="https://sketchfab.com" target="_blank" rel="noopener">Sketchfab</a> under Creative Commons licences, credited in each view; heritage scans by Global Digital Heritage (CC BY-NC 4.0). The Burj Khalifa and Grand Mosque models are fan-made, not official.</p>
+      <p>Satellite imagery (hero relief, 3D gallery and the satellite option of plan maps) from <a href="https://cloudless.eox.at" target="_blank" rel="noopener">EOxCloudless</a> by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2025, CC BY-NC-SA 4.0). Models from <a href="https://sketchfab.com" target="_blank" rel="noopener">Sketchfab</a> under Creative Commons licences, credited in each view; heritage scans by Global Digital Heritage (CC BY-NC 4.0). The Burj Khalifa and Grand Mosque models are fan-made, not official.</p>
+      <p>Flights: airlines-and-destinations tables of the English Wikipedia airport articles (CC BY-SA 4.0); globe land from Natural Earth (public domain). Public transport: RTA Dubai GTFS (Dubai Open Data licence) and ITC Abu Dhabi GTFS; Etihad Rail and Palm Monorail lines from OpenStreetMap. Visitor map: each connection is counted once a day by the approximate city Cloudflare reports; IP addresses are not stored.</p>
       <p class="small">Rihla is an independent, non-commercial project. It is not affiliated with any government, tourism board or business listed. Not travel or safety advice.</p>
     </div>
     <div><h4>Official sources</h4><ul>

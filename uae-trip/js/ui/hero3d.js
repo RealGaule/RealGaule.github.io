@@ -15,16 +15,18 @@ const isDark = () => (document.documentElement.dataset.theme || (matchMedia("(pr
 export async function initHero3D() {
   const art = document.querySelector(".hero-art");
   if (!art || !webglOK()) return;
-  let T, OrbitControls, meta, px;
+  let T, OrbitControls, meta, px, sat;
   try {
-    [T, meta, px] = await Promise.all([
+    [T, meta, px, sat] = await Promise.all([
       import("../../vendor/three/three-rihla.min.js"),
       fetch("data/terrain.json").then(r => r.json()),
       loadPixels("data/terrain.png"),
+      // satellite colour for the land and sea; the painted palette is the fallback
+      fetch("data/terrain_sat.webp").then(r => r.ok ? r.blob() : null).then(b => b ? createImageBitmap(b, { imageOrientation: "flipY" }) : null).catch(() => null),
     ]);
     OrbitControls = T.OrbitControls;
   } catch (e) { console.warn("3D hero unavailable:", e.message); return; }
-  build(art, T, OrbitControls, meta, px);
+  build(art, T, OrbitControls, meta, px, sat);
 }
 
 async function loadPixels(url) {
@@ -36,7 +38,7 @@ async function loadPixels(url) {
   return ctx.getImageData(0, 0, bmp.width, bmp.height);
 }
 
-function build(art, T, OrbitControls, meta, px) {
+function build(art, T, OrbitControls, meta, px, sat) {
   const [LON0, LAT0, LON1, LAT1] = meta.bbox;
   const small = matchMedia("(max-width: 700px)").matches || (navigator.hardwareConcurrency || 8) <= 4;
   const step = small ? 2 : 1;
@@ -89,6 +91,11 @@ function build(art, T, OrbitControls, meta, px) {
   const colors = new Float32Array(GW * GH * 3);
   geo.setAttribute("color", new T.BufferAttribute(colors, 3));
   const mat = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0.0 });
+  if (sat) {
+    const tex = new T.CanvasTexture(sat);
+    tex.colorSpace = T.SRGBColorSpace; tex.flipY = false; tex.anisotropy = 4; tex.needsUpdate = true;
+    mat.map = tex;
+  }
   const terrain = new T.Mesh(geo, mat);
   scene.add(terrain);
 
@@ -130,7 +137,18 @@ function build(art, T, OrbitControls, meta, px) {
       other: C("#d9cdb8"), otherHi: C("#a99a86"), glow: C("#f0b54a"),
     };
     const t = new T.Color();
-    for (let k = 0; k < GW * GH; k++) {
+    if (sat) {
+      // with imagery the vertex colour is a tint: the Emirates as they are, neighbours dimmed, the hovered emirate warmed
+      const uae = dark ? 0.62 : 1.0, other = dark ? 0.34 : 0.62, sea = dark ? 0.5 : 0.95;
+      for (let k = 0; k < GW * GH; k++) {
+        const c = vCls[k];
+        if (c === 0) t.setRGB(sea * 0.92, sea * 0.97, sea * 1.05);
+        else if (c === 1) t.setRGB(other, other * 0.97, other * 0.95);
+        else if (c - 2 === hot) t.setRGB(uae * 1.35, uae * 1.12, uae * 0.7);
+        else t.setRGB(uae * 1.04, uae, uae * 0.94);
+        colors[k * 3] = t.r; colors[k * 3 + 1] = t.g; colors[k * 3 + 2] = t.b;
+      }
+    } else for (let k = 0; k < GW * GH; k++) {
       const c = vCls[k], e = vElev[k];
       if (c === 0) {
         t.copy(P.seaS).lerp(P.seaD, Math.min(1, Math.max(0, -e) / 120));
@@ -145,7 +163,7 @@ function build(art, T, OrbitControls, meta, px) {
       colors[k * 3] = t.r; colors[k * 3 + 1] = t.g; colors[k * 3 + 2] = t.b;
     }
     geo.attributes.color.needsUpdate = true;
-    lineMat.color.set(dark ? 0xe8c372 : 0x9a6c1e);
+    lineMat.color.set(sat ? (dark ? 0xe8c372 : 0xfff1cc) : dark ? 0xe8c372 : 0x9a6c1e);
     hemi.color.set(dark ? 0x8fa0d8 : 0xffe2b8); hemi.groundColor.set(dark ? 0x1a1426 : 0x4a2d1c);
     hemi.intensity = dark ? 1.0 : 1.1;
     sun.color.set(dark ? 0xc8d2ff : 0xffd29a); sun.intensity = dark ? 1.9 : 2.4;
@@ -218,7 +236,7 @@ function build(art, T, OrbitControls, meta, px) {
       const x = (v.x + 1) / 2 * r.width, y = (1 - v.y) / 2 * r.height;
       if (!l.w) { l.w = l.el.offsetWidth || 60; l.h = l.el.offsetHeight || 18; }
       const bx = l.lm ? [x - 6, y - 8, x + l.w, y + 8] : [x - l.w / 2 - 3, y - 13, x + l.w / 2 + 3, y + l.h - 9];
-      let hide = v.z > 1 || x < 0 || x > r.width || y < 10 || y > r.height - 30;
+      let hide = v.z > 1 || x < 0 || x > r.width || y < 10 || y > r.height - 46;
       if (!hide) hide = boxes.some(b => bx[0] < b[2] && bx[2] > b[0] && bx[1] < b[3] && bx[3] > b[1]);
       if (!hide) boxes.push(bx);
       l.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;

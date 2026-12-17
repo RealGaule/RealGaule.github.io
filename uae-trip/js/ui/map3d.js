@@ -14,7 +14,7 @@ export function webglOK() {
 }
 
 let libP = null;
-function lib() {
+export function lib() {
   if (!libP) {
     if (!document.querySelector("link[data-maplibre]")) {
       const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "vendor/maplibre/maplibre-gl.css"; l.dataset.maplibre = "1";
@@ -77,6 +77,11 @@ export async function mount3D(el, bar, plan, state) {
       ? { "sky-color": "#0d1430", "horizon-color": "#3a3a6a", "fog-color": "#1a1f3a", "sky-horizon-blend": 0.6, "horizon-fog-blend": 0.5, "fog-ground-blend": 0.3 }
       : { "sky-color": "#2a3a78", "horizon-color": "#f0b27a", "fog-color": "#f6dcae", "sky-horizon-blend": 0.55, "horizon-fog-blend": 0.6, "fog-ground-blend": 0.25 });
   } catch { /* older styles without sky support */ }
+
+  // satellite imagery under the labels (and over the drawn roads), off until the visitor asks
+  map.addSource("rihla-sat", { type: "raster", tiles: [SAT], tileSize: 256, maxzoom: 14, attribution: SAT_CREDIT });
+  map.addLayer({ id: "rihla-sat", type: "raster", source: "rihla-sat", layout: { visibility: "none" }, paint: { "raster-contrast": 0.06, "raster-saturation": 0.05 } }, firstSymbol);
+  let satOn = false;
 
   // the order of each day (base -> stops -> base), draped on the relief
   map.addSource("rihla-route", { type: "geojson", data: { type: "FeatureCollection", features: days.filter(x => x.stops.length).map(x => ({
@@ -150,12 +155,13 @@ export async function mount3D(el, bar, plan, state) {
 
   function renderBar() {
     if (!bar) return;
-    bar.innerHTML = `<button class="chip${focus === null ? " on" : ""}" data-f="all">Whole trip</button>` +
+    bar.innerHTML = `<button class="chip${satOn ? " on" : ""}" data-sat title="Satellite imagery"><i style="background:linear-gradient(135deg,#c98a3c,#2a5a6e)"></i>Satellite</button><span class="m3-sep"></span><button class="chip${focus === null ? " on" : ""}" data-f="all">Whole trip</button>` +
       days.map(x => `<button class="chip${focus === x.d.i ? " on" : ""}" data-f="${x.d.i}"><i style="background:${x.color}"></i>Day ${x.d.i + 1}</button>`).join("") +
       (flying ? `<button class="btn btn-ghost btn-sm" data-stop>Stop</button>`
         : `<button class="btn btn-gold btn-sm" data-fly ${days[focus ?? 0]?.stops.length ? "" : "disabled"}>Fly through day ${(focus ?? 0) + 1}</button>`);
     bar.querySelectorAll("[data-f]").forEach(b => b.addEventListener("click", () => { stop(); setFocus(b.dataset.f === "all" ? null : +b.dataset.f); }));
     bar.querySelector("[data-fly]")?.addEventListener("click", () => fly(focus ?? 0));
+    bar.querySelector("[data-sat]")?.addEventListener("click", () => { satOn = !satOn; map.setLayoutProperty("rihla-sat", "visibility", satOn ? "visible" : "none"); renderBar(); });
     bar.querySelector("[data-stop]")?.addEventListener("click", stop);
   }
   renderBar();

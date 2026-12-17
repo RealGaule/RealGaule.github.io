@@ -7,6 +7,8 @@ import { renderResults } from "./ui/results.js";
 import { openDetail, closeDetail } from "./ui/detail.js";
 import { setupExplore } from "./ui/explore.js";
 import { setupGallery } from "./ui/gallery.js";
+import { setupGlobe, countVisit } from "./ui/globe.js";
+import { setupTransit } from "./ui/transit.js";
 
 const today = new Date();
 const iso = d => d.toISOString().slice(0, 10);
@@ -50,6 +52,9 @@ async function boot() {
   setupCredits();
   setupExplore(state);
   setupGallery(state);
+  setupGlobe();
+  setupTransit(state);
+  countVisit();
   k2Online().then(ok => { state.k2 = ok; document.documentElement.classList.toggle("k2-on", ok); });
   // the 3D relief loads after the page is usable; the painted scene stays if it cannot
   const idle = window.requestIdleCallback || (f => setTimeout(f, 600));
