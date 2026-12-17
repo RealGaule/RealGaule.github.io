@@ -230,6 +230,7 @@ export function reviewTokens(req, data) {
     days: plural(req.days, "day"), dates: dateRange(req), party: partyText(req),
     loves: loves.filter(id => !musts.includes(id)).map(id => LOVE_WORD[id]),
     musts: musts.map(id => LOVE_WORD[id]),
+    skips: LOVES.filter(id => level(req, id) === "avoid").map(id => LOVE_WORD[id]),
     style: styleWords(req).map(x => x.t),
     tier: TIER_LABEL[req.budget.tier] || "Mid-range",
     move: req.car ? "a rental car" : "metro, taxi and train",

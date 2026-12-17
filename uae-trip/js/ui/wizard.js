@@ -158,7 +158,7 @@ async function aiParse() {
     out.innerHTML = `<div class="wz-k2-sum">${esc(r.summary || "Here is what K2 understood:")}</div>
       <div class="diff">${changes.map(c => `<span>${esc(c.text)}</span>`).join("") || "<span>Nothing to fill in — try adding dates, who's coming or what you love.</span>"}</div>
       ${changes.length ? `<div class="wz-k2-act"><button class="btn btn-gold" id="ai-apply">Looks right, continue <i data-lucide="arrow-right"></i></button>
-        <span class="muted small">K2 answers ${steps.length} of 6 questions; you check the rest.</span></div>` : ""}`;
+        <span class="muted small">${steps.length >= 6 ? "K2 answered all six questions; you'll see them together to check." : `K2 answered ${steps.length} of 6 questions; the rest take a few taps.`}</span></div>` : ""}`;
     icons();
     $("#ai-apply")?.addEventListener("click", () => {
       applyK2(changes);
@@ -477,6 +477,7 @@ function renderReview() {
   if (t.loves.length || t.musts.length) {
     lines.push(`${t.loves.length ? `You love ${join("loves", t.loves)}` : ""}${t.loves.length && t.musts.length ? ", and " : ""}${t.musts.length ? `${t.loves.length ? "" : "You "}can't miss ${join("loves", t.musts)}` : ""}.`);
   } else lines.push(`You haven't said what you love, so Rihla mixes the classics. ${tok("loves", "Pick a few")}`);
+  if (t.skips.length) lines.push(`Rihla leaves out ${join("loves", t.skips)}.`);
   lines.push(`Expect ${join("style", t.style)}; ${tok("budget", t.tier.toLowerCase())} hotels, getting around by ${tok("budget", t.move)}.`);
   if (t.places.length) lines.push(`On the list: ${join("must", t.places)}.`);
   $("#wz-sentence").innerHTML = lines.map(l => `<p>${l}</p>`).join("");
