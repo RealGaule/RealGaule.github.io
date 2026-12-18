@@ -16,7 +16,7 @@ export function closeDetail() {
   if (d && !d.hidden) { d.hidden = true; d.innerHTML = ""; if (map) { map.remove(); map = null; } ctl3d?.destroy(); ctl3d = null; }
 }
 
-export function openDetail(state, plan, { keepTab = false } = {}) {
+export function openDetail(state, plan, { keepTab = false, quiet = false } = {}) {
   if (!plan) return;
   state.openPlan = plan;
   if (!keepTab) tab = "itinerary";
@@ -84,7 +84,7 @@ export function openDetail(state, plan, { keepTab = false } = {}) {
   $("#chat-in").addEventListener("keydown", e => { if (e.key === "Enter") chatEdit(state, plan); });
   bindStopTools(state, plan);
   if (tab === "map") initMap(plan, state);
-  $("#detail").scrollIntoView({ behavior: keepTab ? "auto" : "smooth", block: "start" });
+  if (!quiet) $("#detail").scrollIntoView({ behavior: keepTab ? "auto" : "smooth", block: "start" });
   loadNarration(state, plan);
 }
 
@@ -338,7 +338,7 @@ function effectiveReq(state, key) {
   return r;
 }
 
-function rebuild(state, plan, message) {
+function rebuild(state, plan, message, { reopen = true, quiet = false } = {}) {
   let req = effectiveReq(state, plan.key);
   let np = planOne(state.data, req, plan.key);
   if (!np) { toast("That change could not be planned."); return; }
@@ -355,7 +355,8 @@ function rebuild(state, plan, message) {
   np.rank = plan.rank;
   const i = state.result.plans.findIndex(p => p.key === plan.key);
   state.result.plans[i] = np;
-  openDetail(state, np, { keepTab: true });
+  if (state.openPlan?.key === np.key) state.openPlan = np;
+  if (reopen) openDetail(state, np, { keepTab: true, quiet });
   if (message) toast(message);
   return np;
 }
@@ -396,13 +397,8 @@ function compactPlan(plan, data) {
   return { name: plan.name, days: plan.days.map(d => ({ day: d.i + 1, date: d.date, base: data.stays.find(s => s.zone === d.zone)?.name, stops: (d.visits || []).map(id => ({ id, name: data.poisById.get(id).name })) })) };
 }
 
-async function chatEdit(state, plan) {
-  const input = $("#chat-in"), text = input.value.trim();
-  if (!text) return;
-  const msgs = $("#chat-msgs");
-  msgs.insertAdjacentHTML("beforeend", `<div class="msg me">${esc(text)}</div><div class="msg ai" id="chat-wait"><span class="spinner"></span> Thinking…</div>`);
-  msgs.scrollTop = msgs.scrollHeight;
-  input.value = ""; $("#chat-send").disabled = true;
+// K2 turns a change request into checked edit ops (days 0-based). Shared by this panel and the assistant.
+export async function proposeEdit(state, plan, text) {
   const { data } = state;
   const inPlan = new Set(plan.days.flatMap(d => d.visits || []));
   const bases = plan.segments.map(s => "stay:" + s.zone);
@@ -412,24 +408,57 @@ async function chatEdit(state, plan) {
     .map(({ p }) => ({ id: p.id, name: p.name, emirate: p.emirate, category: p.category }));
   // places named in the request are always in the catalogue
   for (const p of data.pois) if (!inPlan.has(p.id) && text.toLowerCase().includes(shortName(p.name).toLowerCase()) && !catalogue.some(c => c.id === p.id)) catalogue.push({ id: p.id, name: p.name, emirate: p.emirate, category: p.category });
+  const lvl = l => DIMENSIONS.filter(d => req.prefs[d.id] === l).map(d => d.label);
+  const r = await editPlan(text, { ...compactPlan(plan, data), wishes: { must: lvl("must"), important: lvl("important"), avoid: lvl("avoid") }, must_see: (req.mustSee || []).map(id => data.poisById.get(id)?.name) }, catalogue);
+  const valid = id => data.poisById.has(id), dayOk = d => Number.isInteger(d) && d >= 0 && d < plan.days.length;
+  const ops = [];
+  for (const raw of r.ops || []) {
+    const op = { ...raw };
+    if (Number.isInteger(op.day)) op.day -= 1;   // K2 uses day numbers from 1
+    if (op.op === "remove" && valid(op.id)) ops.push(op);
+    else if ((op.op === "add" || op.op === "move") && valid(op.id) && dayOk(op.day)) ops.push(op);
+    else if (op.op === "swap" && valid(op.out) && valid(op.in)) ops.push(op);
+    else if (op.op === "pace" && dayOk(op.day) && ["relaxed", "balanced", "packed"].includes(op.value)) ops.push(op);
+    else if (op.op === "pref" && DIMENSIONS.some(d => d.id === op.dim) && ["must", "important", "neutral", "avoid"].includes(op.value)) ops.push(op);
+  }
+  return { reply: r.reply || "", ops };
+}
+
+// apply checked ops; returns the rebuilt plan and what to restore for an undo
+export function applyEdit(state, plan, ops, { reopen = true, quiet = false } = {}) {
+  const before = state.edits?.[plan.key] ? structuredClone(state.edits[plan.key]) : null;
+  const e = editsFor(state, plan);
+  for (const op of ops) {
+    if (op.op === "remove") { e.exclude.push(op.id); delete e.pins[op.id]; }
+    else if (op.op === "add") { e.pins[op.id] = op.day; e.exclude = e.exclude.filter(x => x !== op.id); }
+    else if (op.op === "move") e.pins[op.id] = op.day;
+    else if (op.op === "swap") { const day = plan.days.find(d => (d.visits || []).includes(op.out))?.i ?? 0; e.exclude.push(op.out); e.pins[op.in] = day; }
+    else if (op.op === "pace") e.dayPace[op.day] = op.value;
+    else if (op.op === "pref") { e.prefs[op.dim] = op.value; e.frozen = {}; }
+  }
+  const np = rebuild(state, plan, undefined, { reopen, quiet });
+  return { np, before };
+}
+export function undoEdit(state, planKey, before) {
+  state.edits ||= {};
+  if (before) state.edits[planKey] = before; else delete state.edits[planKey];
+  const plan = state.result?.plans.find(p => p.key === planKey);
+  return plan ? rebuild(state, plan, undefined, { reopen: !$("#detail").hidden, quiet: true }) : null;
+}
+
+async function chatEdit(state, plan) {
+  const input = $("#chat-in"), text = input.value.trim();
+  if (!text) return;
+  const msgs = $("#chat-msgs");
+  msgs.insertAdjacentHTML("beforeend", `<div class="msg me">${esc(text)}</div><div class="msg ai" id="chat-wait"><span class="spinner"></span> Thinking…</div>`);
+  msgs.scrollTop = msgs.scrollHeight;
+  input.value = ""; $("#chat-send").disabled = true;
   try {
-    const lvl = l => DIMENSIONS.filter(d => req.prefs[d.id] === l).map(d => d.label);
-    const r = await editPlan(text, { ...compactPlan(plan, data), wishes: { must: lvl("must"), important: lvl("important"), avoid: lvl("avoid") }, must_see: (req.mustSee || []).map(id => data.poisById.get(id)?.name) }, catalogue);
-    const e = editsFor(state, plan);
-    let n = 0;
-    const valid = id => data.poisById.has(id);
-    for (const op of r.ops || []) {
-      if (Number.isInteger(op.day)) op.day -= 1;   // K2 uses day numbers from 1
-      if (op.op === "remove" && valid(op.id)) { e.exclude.push(op.id); delete e.pins[op.id]; n++; }
-      else if (op.op === "add" && valid(op.id) && Number.isInteger(op.day) && op.day >= 0 && op.day < plan.days.length) { e.pins[op.id] = op.day; e.exclude = e.exclude.filter(x => x !== op.id); n++; }
-      else if (op.op === "move" && valid(op.id) && Number.isInteger(op.day) && op.day >= 0 && op.day < plan.days.length) { e.pins[op.id] = op.day; n++; }
-      else if (op.op === "swap" && valid(op.out) && valid(op.in)) { const day = plan.days.find(d => (d.visits || []).includes(op.out))?.i ?? 0; e.exclude.push(op.out); e.pins[op.in] = day; n++; }
-      else if (op.op === "pace" && Number.isInteger(op.day) && ["relaxed", "balanced", "packed"].includes(op.value)) { e.dayPace[op.day] = op.value; n++; }
-      else if (op.op === "pref" && DIMENSIONS.some(d => d.id === op.dim) && ["must", "important", "neutral", "avoid"].includes(op.value)) { e.prefs[op.dim] = op.value; e.frozen = {}; n++; }
-    }
+    const r = await proposeEdit(state, plan, text);
     $("#chat-wait")?.remove();
-    if (!n) { msgs.insertAdjacentHTML("beforeend", `<div class="msg ai">${esc(r.reply || "I couldn't turn that into a change. Try naming a day or a place.")}</div>`); return; }
-    const np = rebuild(state, plan);
+    if (!r.ops.length) { msgs.insertAdjacentHTML("beforeend", `<div class="msg ai">${esc(r.reply || "I couldn't turn that into a change. Try naming a day or a place.")}</div>`); return; }
+    const { np } = applyEdit(state, plan, r.ops);
+    const n = r.ops.length;
     const m2 = $("#chat-msgs");
     if (m2) { m2.insertAdjacentHTML("beforeend", `<div class="msg me">${esc(text)}</div><div class="msg ai">${esc(r.reply || "Done.")} <span class="muted small">(${n} change${n > 1 ? "s" : ""}, re-checked)</span></div>`); m2.scrollTop = m2.scrollHeight; }
     if (np?.missedForced?.length) toast("Some requested places did not fit; see Good to know.");

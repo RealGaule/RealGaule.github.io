@@ -11,6 +11,7 @@ import { setupExplore } from "./ui/explore.js";
 import { setupGallery } from "./ui/gallery.js";
 import { setupGlobe, countVisit } from "./ui/globe.js";
 import { setupTransit } from "./ui/transit.js";
+import { setupAssistant } from "./ui/assistant.js";
 
 const today = new Date();
 const iso = d => d.toISOString().slice(0, 10);
@@ -54,6 +55,10 @@ async function boot() {
   setupWizard(state, {
     save, renderDims, renderPicked, applyPreset,
     reset: () => { state.req = freshReq(); state.result = null; save(); renderDims(); renderPicked("must", "mustSee"); renderPicked("skip", "exclude"); },
+  });
+  setupAssistant(state, {
+    go, save, renderPicked,
+    restoreReq: snap => { state.req = snap; save(); renderDims(); renderPicked("must", "mustSee"); renderPicked("skip", "exclude"); state.syncWizard?.(); },
   });
   wireSteps();
   setupCredits();

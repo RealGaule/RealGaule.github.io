@@ -1,0 +1,487 @@
+// Rihla — the assistant's logic, without any DOM (so it can be tested in node).
+//   route():     is a message a question, a trip description ("fill") or a change to the open plan ("edit")?
+//   retrieve():  the checked records a question needs (places, restaurants, areas, climate, rules, transport),
+//                found with BM25 over Rihla's own data; K2 answers from these and nothing else.
+//   tripContext(): the traveller's current settings and plan, in words.
+//   ground():    drops sentences whose clock times or prices do not appear in what K2 was given.
+//   localAnswer(): a plain answer straight from the records, for when K2 is offline or over its daily limit.
+//   nudge():     the teaser line and the quick questions for the part of the site the traveller is on.
+import { DIMENSIONS } from "./dims.js";
+import * as W from "./wizard-map.js";
+
+const EMIRATE = { dubai: "Dubai", "abu-dhabi": "Abu Dhabi", sharjah: "Sharjah", ajman: "Ajman", "umm-al-quwain": "Umm Al Quwain",
+  "ras-al-khaimah": "Ras Al Khaimah", fujairah: "Fujairah" };
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH_RE = new RegExp(`\\b(${MONTHS.join("|")}|${MON.map(m => m.toLowerCase()).join("|")})\\b`, "i");
+const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+export const shortName = n => String(n).split(/\s[—–-]\s|\s\(/)[0].trim();
+
+// ------------------------------------------------------------------ routing
+const Q_START = /^(what|what's|whats|which|when|where|who|why|how|is|are|was|do|does|did|can i|can we|could i|could we|should|shall|will|would i|would we|any|tell me|recommend|suggest|explain|compare|difference)\b/;
+const EDIT_VERB = /\b(swap|replace|remove|drop|add|move|switch|change|put|cut|take out|get rid of|skip|instead|lighter|busier|less busy|more relaxed|more time|shorter|fewer|more stops|another)\b/;
+const EDIT_TARGET = /\b(day\s*\d+|first day|last day|morning|afternoon|evening|stop|stops|plan|itinerary|this|that|it)\b/;
+const COMMAND = /^(please\s+)?((can|could|would|will) you\s+(please\s+)?)?(make|swap|replace|remove|drop|add|move|switch|change|put|cut|take|get rid|skip|give|lighten|shorten|plan|set|fill|build|use)\b/;
+const TRIP_SIGNS = [
+  /\b\d+\s*(-|to)?\s*\d*\s*(days?|nights?|weeks?)\b|\ba (week|weekend|fortnight)\b/,
+  MONTH_RE,
+  /\b(with (my|our)|we are|we're|i'm|i am|my (wife|husband|partner|kids|children|son|daughter|parents|mum|mom|dad|family|friends|girlfriend|boyfriend)|family|kids|children|toddler|baby|couple|honeymoon|solo|friends|parents|grandparents|wheelchair|elderly)\b/,
+  /\b(budget|luxury|cheap|splurge|mid-range|upscale|backpack)\b/,
+  /\b(we|i) (love|like|enjoy|want|prefer|hate|don't like)\b|\b(love|loves|into|interested in)\b/,
+  /\b(fly(ing)? (in|into|to)|land(ing)? (in|at)|arriv(e|ing)|flight)\b/,
+  /\b(trip|holiday|vacation|visit(ing)?|travel(l?ing)?)\b/,
+];
+
+export function tripSigns(text) {
+  const t = String(text).toLowerCase();
+  return TRIP_SIGNS.filter(re => re.test(t)).length;
+}
+
+// ctx: { planOpen: bool }. Returns "ask" | "fill" | "edit".
+export function route(text, ctx = {}) {
+  const t = String(text || "").trim().toLowerCase();
+  if (!t) return "ask";
+  const question = /\?\s*$/.test(t) || Q_START.test(t);
+  const command = COMMAND.test(t);
+  if (ctx.planOpen && EDIT_VERB.test(t) && (command || !question) && (EDIT_TARGET.test(t) || command)) return "edit";
+  const signs = tripSigns(t);
+  if (command && /\b(plan|set|fill|build)\b/.test(t) && signs >= 1) return "fill";
+  if (!question && signs >= 2) return "fill";
+  if (!question && signs >= 1 && t.split(/\s+/).length >= 8) return "fill";
+  return "ask";
+}
+
+// ------------------------------------------------------------------ retrieval (BM25)
+const STOP = new Set(("a an the is are was were be been am to of in on at for and or but with without what whats which when where who why how " +
+  "do does did can could should shall will would i we you me us my our your it its this that these those there here any some " +
+  "about from by as if into than then so too very just also get go going visit visiting see seeing place places thing things " +
+  "good best nice great worth really much many more most less me tell please know need want like uae emirates trip " +
+  "open opened opening closed close hours hour time times ticket tickets price prices cost costs entry fee fees everything anything " +
+  "mon tue wed thu fri sat sun monday tuesday wednesday thursday friday saturday sunday today tomorrow tonight").split(" "));
+const SYN = {
+  waterpark: "themepark rides", rides: "themepark", rollercoaster: "themepark", theme: "themepark",
+  hike: "mountain hiking trail", hiking: "mountain trail", trek: "mountain hiking", wadi: "mountain nature",
+  dune: "desert dunes", dunes: "desert", safari: "desert", bashing: "desert", camel: "desert camels", sandboard: "desert",
+  souq: "souk market", souk: "souq market", bazaar: "souk market", market: "souk", mall: "shopping", malls: "shopping",
+  art: "museum gallery", gallery: "museum art", history: "culture heritage museum", historic: "culture heritage", heritage: "culture",
+  old: "heritage culture", swim: "beach", swimming: "beach", snorkel: "beach", snorkelling: "beach", diving: "beach",
+  sunset: "viewpoint photo", view: "viewpoint photo", views: "viewpoint photo", skyline: "viewpoint landmark", instagram: "photo",
+  eat: "food restaurant", dinner: "food restaurant", lunch: "food restaurant", breakfast: "food restaurant", brunch: "food restaurant",
+  restaurant: "food", restaurants: "food", cuisine: "food", emirati: "emirati local", wildlife: "nature animals", birds: "nature flamingos",
+  flamingo: "nature flamingos", mangrove: "nature mangroves", mangroves: "nature", kayak: "adventure mangroves", zipline: "adventure",
+  bar: "nightlife", bars: "nightlife", club: "nightlife", party: "nightlife", mosque: "mosque culture", mosques: "mosque culture",
+  tower: "landmark", burj: "burj landmark", hotel: "stay area", hotels: "stay area", stay: "area", neighbourhood: "area", neighborhood: "area",
+};
+const stem = w => (w.length > 4 && /(ches|shes|xes|sses)$/.test(w) ? w.slice(0, -2) : w.length > 3 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w);
+export function tokens(text, { expand = false } = {}) {
+  const raw = String(text || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").split(/[^a-z0-9]+/).filter(w => w && !STOP.has(w));
+  const out = [];
+  for (const w of raw) { out.push(stem(w)); if (expand && SYN[w]) for (const s of SYN[w].split(" ")) out.push(stem(s)); }
+  return out;
+}
+
+const TAG_WORDS = { landmark: "landmark icon", culture: "culture heritage", museum: "museum", desert: "desert dunes", mountain: "mountain",
+  beach: "beach sea swim", shopping: "shopping", food: "food", themepark: "themepark rides", nightlife: "nightlife", nature: "nature",
+  photo: "photo viewpoint", adventure: "adventure", luxury: "luxury" };
+
+function makeIndex(docs) {
+  const tf = docs.map(d => { const m = new Map(); for (const w of d.words) m.set(w, (m.get(w) || 0) + 1); return m; });
+  const df = new Map();
+  for (const m of tf) for (const w of m.keys()) df.set(w, (df.get(w) || 0) + 1);
+  const avg = docs.reduce((s, d) => s + d.words.length, 0) / Math.max(1, docs.length);
+  return { docs, tf, df, avg, n: docs.length };
+}
+function bm25(ix, q) {
+  const k1 = 1.2, b = 0.75;
+  return ix.docs.map((d, i) => {
+    let s = 0;
+    for (const w of q) {
+      const f = ix.tf[i].get(w); if (!f) continue;
+      const idf = Math.log(1 + (ix.n - ix.df.get(w) + 0.5) / (ix.df.get(w) + 0.5));
+      s += idf * (f * (k1 + 1)) / (f + k1 * (1 - b + b * d.words.length / ix.avg));
+    }
+    return s;
+  });
+}
+
+const cache = new WeakMap();
+function indexes(data) {
+  if (cache.has(data)) return cache.get(data);
+  const rep = (s, n) => Array(n).fill(s).join(" ");
+  const pois = makeIndex(data.pois.map(p => ({ p, words: tokens([
+    rep(shortName(p.name), 3), rep(p.category, 2), EMIRATE[p.emirate] || "",
+    ...Object.entries(p.tags || {}).filter(([, v]) => v >= 2).map(([k]) => TAG_WORDS[k] || k), (p.best_time || []).join(" ").replace(/_/g, " "), p.description].join(" ")) })));
+  pois.names = pois.docs.map(d => new Set(tokens(shortName(d.p.name))));
+  const food = makeIndex((data.food || []).map(f => ({ p: f, words: tokens([rep(f.name, 3), rep(f.cuisine || "", 2), f.why || "",
+    EMIRATE[f.emirate] || "", f.emirati ? "emirati local" : "", f.vegetarian_ok ? "vegetarian" : "", "food restaurant"].join(" ")) })));
+  const stays = makeIndex((data.stays || []).map(s => ({ p: s, words: tokens([rep(s.name, 3), s.vibe || "", (s.good_for || []).join(" "),
+    EMIRATE[s.emirate] || "", "stay area hotel"].join(" ")) })));
+  const ix = { pois, food, stays };
+  cache.set(data, ix);
+  return ix;
+}
+
+const TOPICS = {
+  climate: /\b(weather|hot|heat|cold|cool|warm|temperature|rain|humid|humidity|season|sea temp|water temp|sunset time|sunrise|best time|good time|when to (go|visit))\b/,
+  calendar: /\b(ramadan|eid|holiday|holidays|public holiday|weekend|friday|national day|festival|festivals|event|events|what's on|whats on|concert|f1|grand prix)\b/,
+  rules: /\b(dress|wear|wearing|cover|covered|clothes|clothing|shorts|skirt|modest|headscarf|abaya|alcohol|drink|drinking|beer|wine|kiss|pda|law|laws|rules|allowed|illegal|fine|fines|photo of people|drone)\b/,
+  transport: /\b(metro|tram|bus|buses|taxi|taxis|uber|careem|cab|car|drive|driving|rent|rental|toll|salik|airport|airports|dxb|auh|shj|dwc|train|rail|etihad rail|ferry|abra|boat|transport|get around|getting around|get from|get to|nol|hafilat|transfer|parking)\b/,
+  food: /\b(eat|eating|food|restaurant|restaurants|dinner|lunch|breakfast|brunch|cafe|coffee|cuisine|vegetarian|vegan|halal|emirati food|local food|street food|dish|dishes|try)\b/,
+  stays: /\b(stay|staying|hotel|hotels|area|areas|neighbourhood|neighborhood|where to sleep|base|resort|resorts|accommodation)\b/,
+};
+
+const kidsWord = ["not suited", "possible", "good", "great"];
+function poiRecord(p, { full = true } = {}) {
+  const r = { id: p.id, name: p.name, emirate: EMIRATE[p.emirate] || p.emirate, category: p.category };
+  if (p.status !== "open") r.status = p.status.replace(/_/g, " ");
+  r.about = String(p.description || "").slice(0, full ? 280 : 160);
+  if (p.hours_note) r.hours = String(p.hours_note).slice(0, 240);
+  if (p.price_aed) {
+    const a = p.price_aed.min, b = p.price_aed.max, range = a === b ? (a ? `AED ${a}` : "free") : `AED ${a}–${b}`;
+    r.price = p.price_aed.note ? `${range}; ${String(p.price_aed.note).slice(0, 200)}` : range;
+  }
+  if (p.booking && p.booking !== "no") r.booking = p.booking;
+  if (full) {
+    if (p.dress_code) r.dress_code = String(p.dress_code).slice(0, 180);
+    if (Array.isArray(p.tips) && p.tips.length) r.tips = p.tips.slice(0, 2).map(t => String(t).slice(0, 160));
+    r.suits = `kids: ${kidsWord[p.kids] ?? "?"}, seniors: ${kidsWord[p.seniors] ?? "?"}, wheelchair: ${p.wheelchair}`;
+    if (p.months_open && p.months_open.length < 12) r.months_open = p.months_open.map(m => MON[m - 1]).join(", ");
+    if (p.crowd?.quiet_times) r.quiet_times = String(p.crowd.quiet_times).slice(0, 140);
+    if (p.duration_min) r.typical_visit_min = p.duration_min;
+    if (p.setting) r.setting = p.setting;
+    r.alcohol = !!p.alcohol;
+  }
+  return r;
+}
+const foodRecord = f => ({ name: f.name, emirate: EMIRATE[f.emirate] || f.emirate, cuisine: f.cuisine, price_level: f.price_level,
+  ...(f.price_aed_per_person ? { aed_per_person: f.price_aed_per_person } : {}), halal: f.halal, alcohol: f.alcohol, vegetarian_ok: f.vegetarian_ok,
+  hours: String(f.hours_note || "").slice(0, 200), why: String(f.why || "").slice(0, 200) });
+function stayRecord(s, tier) {
+  const t = s.tiers?.[tier] || s.tiers?.mid;
+  return { name: s.name, emirate: EMIRATE[s.emirate] || s.emirate, vibe: String(s.vibe || "").slice(0, 220), good_for: s.good_for, less_good_for: s.less_good_for,
+    transit: String(s.transit || "").slice(0, 200), ...(t?.aed_per_night ? { [`aed_per_night_${s.tiers?.[tier] ? tier : "mid"}`]: t.aed_per_night } : {}) };
+}
+
+function monthsAsked(text, req) {
+  const out = new Set();
+  const t = String(text).toLowerCase();
+  MONTHS.forEach((m, i) => { if (new RegExp(`\\b(${m}|${MON[i].toLowerCase()})\\b`).test(t)) out.add(i + 1); });
+  if (!out.size && req?.start) {
+    const a = new Date(req.start + "T12:00:00"), b = new Date(a.getTime() + ((req.days || 1) - 1) * 86400000);
+    out.add(a.getMonth() + 1); out.add(b.getMonth() + 1);
+  }
+  return [...out].slice(0, 3);
+}
+
+// ctx: { req, plan (open plan or null), plans }
+export function retrieve(text, data, ctx = {}) {
+  const t = String(text || "").toLowerCase();
+  const q = tokens(text, { expand: true });
+  const ix = indexes(data);
+  const facts = {};
+  const topic = Object.fromEntries(Object.entries(TOPICS).map(([k, re]) => [k, re.test(t)]));
+
+  // places. A distinctive name in the question ("Louvre", "Jebel Jais") narrows the search to that place;
+  // a topical question (weather, transport, rules, areas) with no place or category in it gets no places at all.
+  const kids = /\b(kid|kids|child|children|toddler|family|families)\b/.test(t), seniors = /\b(senior|seniors|elderly|parents|grandparents|older)\b/.test(t);
+  const chair = /\bwheelchair|accessib/.test(t);
+  const P = ix.pois, qSet = new Set(tokens(text));
+  const idf = w => Math.log(1 + (P.n - (P.df.get(w) || 0) + 0.5) / ((P.df.get(w) || 0) + 0.5));
+  const nameScore = P.names.map(ns => [...qSet].reduce((a, w) => a + (ns.has(w) ? idf(w) : 0), 0));
+  const maxName = Math.max(0, ...nameScore);
+  const catWords = new Set(q);
+  const hasCat = P.docs.some(d => catWords.has(stem(d.p.category)));
+  const topical = topic.climate || topic.calendar || topic.transport || topic.stays || topic.rules;
+  const planDays = ctx.plan && /\bday\s*\d{1,2}\b|\b(first|last) day\b/.test(t);
+  const base = bm25(P, q);
+  let scored = P.docs.map((d, i) => {
+    const p = d.p;
+    const named = shortName(p.name).toLowerCase();
+    const exact = named.length >= 5 && t.includes(named);
+    let x = maxName >= 3 ? nameScore[i] + 0.3 * base[i] : base[i];
+    if (exact) x += 12;
+    if (x <= 0) return { p, x: 0 };
+    if (maxName < 3 && catWords.has(stem(p.category))) x += 2.5;
+    x += 0.25 * (p.signature || 0);
+    if (kids) x += 0.4 * (p.kids || 0);
+    if (seniors) x += 0.4 * (p.seniors || 0);
+    if (chair) x += p.wheelchair === "yes" ? 1 : p.wheelchair === "no" ? -1 : 0;
+    if (!(p.status === "open" || p.status === "seasonal") && !exact) x *= 0.3;
+    return { p, x, n: nameScore[i] };
+  }).filter(r => r.x > 0);
+  const exactIds = new Set(P.docs.filter(d => { const n = shortName(d.p.name).toLowerCase(); return n.length >= 5 && t.includes(n); }).map(d => d.p.id));
+  if (exactIds.size) scored = scored.filter(r => exactIds.has(r.p.id) || r.n >= 0.95 * maxName);
+  else if (maxName >= 3) scored = scored.filter(r => r.n >= 0.6 * maxName);
+  else if ((topical && !hasCat) || planDays) scored = [];
+  scored.sort((a, b) => b.x - a.x);
+  const top = scored[0]?.x || 0;
+  let places = scored.filter(r => r.x >= Math.max(1.5, top * 0.38)).slice(0, maxName >= 3 ? 4 : 6).map(r => r.p);
+
+  // the open plan: "day 2" brings that day's stops; "my plan", "book", "wear" bring all of them
+  const plan = ctx.plan;
+  if (plan) {
+    const ids = [];
+    const days = [...t.matchAll(/\bday\s*(\d{1,2})\b/g)].map(m => +m[1] - 1);
+    if (/\bfirst day\b/.test(t)) days.push(0);
+    if (/\blast day\b/.test(t)) days.push(plan.days.length - 1);
+    for (const d of days) ids.push(...(plan.days[d]?.visits || []));
+    if (!days.length && maxName < 3 && /\b(my|this|the) (plan|trip|itinerary)\b|\bbook|\bwear|\bdress|\bticket|\bopen\b|\bclosed\b|\bkids?\b/.test(t))
+      ids.push(...plan.days.flatMap(d => d.visits || []));
+    const have = new Set(places.map(p => p.id));
+    for (const id of ids) { const p = data.poisById?.get(id) || data.pois.find(x => x.id === id); if (p && !have.has(id)) { places.push(p); have.add(id); } }
+    places = places.slice(0, 10);
+  }
+  if (places.length) facts.places = places.map((p, i) => poiRecord(p, { full: i < 7 }));
+
+  // restaurants
+  if (topic.food || (ix.food.docs.some(d => t.includes(shortName(d.p.name).toLowerCase())))) {
+    const fs = bm25(ix.food, q).map((s, i) => ({ f: ix.food.docs[i].p, s: s + (ctx.req?.vegetarian && ix.food.docs[i].p.vegetarian_ok ? 0.5 : 0) }))
+      .filter(r => r.s > 0 && r.f.status !== "closed").sort((a, b) => b.s - a.s).slice(0, 4).map(r => foodRecord(r.f));
+    if (fs.length) facts.restaurants = fs;
+  }
+  // areas to stay
+  if (topic.stays) {
+    const tier = ctx.req?.budget?.tier || "mid";
+    const want = staysWanted(ctx);
+    const ss = bm25(ix.stays, q).map((s, i) => { const x = ix.stays.docs[i].p; return { x, s: s + (want.zones.has(x.zone) ? 2 : 0) + (x.good_for || []).filter(g => want.tags.has(g)).length * 0.8 }; })
+      .sort((a, b) => b.s - a.s).slice(0, 4).map(r => stayRecord(r.x, tier));
+    facts.stays = ss;
+  }
+  // notes
+  const cal = data.calendar || {}, tr = data.transport || {};
+  const notes = {};
+  if (topic.climate || (MONTH_RE.test(t) && !topic.calendar)) {
+    const ms = monthsAsked(t, ctx.req);
+    notes.climate = (cal.climate || []).filter(c => ms.includes(c.month)).map(c => ({ month: MON[c.month - 1], avg_high_c: c.avg_high_c, avg_low_c: c.avg_low_c,
+      sea_c: c.sea_c, rain_days: c.rain_days, humidity_pct: c.humidity_pct, sunrise: c.sunrise, sunset: c.sunset, place: c.place }));
+    if (cal.climate_note) notes.climate_note = String(cal.climate_note).slice(0, 300);
+    if (/\b(al ain|mountain|jebel|hatta|jais)\b/.test(t) && cal.climate_ain_or_mountains_note) notes.mountains_note = String(cal.climate_ain_or_mountains_note).slice(0, 300);
+  }
+  if (topic.calendar || topic.rules && /\b(ramadan|eat|drink)\b/.test(t)) {
+    if (/ramadan|eid/.test(t) || ctx.req) {
+      notes.ramadan = cal.ramadan;
+      if (cal.ramadan_rules) notes.ramadan_rules = cal.ramadan_rules;
+      if (cal.ramadan_rules_note) notes.ramadan_rules_note = String(cal.ramadan_rules_note).slice(0, 300);
+    }
+    if (/\b(weekend|friday)\b/.test(t)) notes.weekend = cal.weekend;
+    if (/\b(holiday|holidays|national day|eid)\b/.test(t)) { notes.public_holidays = cal.public_holidays; if (cal.public_holidays_note) notes.public_holidays_note = String(cal.public_holidays_note).slice(0, 240); }
+    if (/\b(festival|festivals|event|events|what's on|whats on|concert|f1|grand prix)\b/.test(t)) {
+      const ms = monthsAsked(t, ctx.req);
+      notes.events = (cal.events || []).filter(e => { const a = +e.from.slice(5, 7), b = +e.to.slice(5, 7); return ms.some(m => (a <= b ? m >= a && m <= b : m >= a || m <= b)); })
+        .slice(0, 6).map(e => ({ name: e.name, from: e.from, to: e.to, where: e.where, note: String(e.note || "").slice(0, 160) }));
+    }
+  }
+  if (topic.rules) {
+    notes.rules = (tr.dress_and_rules_notes || []).slice(0, 9);
+    const withDress = (facts.places || []).filter(p => p.dress_code).length;
+    if (!withDress) {
+      const mosque = data.pois.find(p => p.id === "auh-sheikh-zayed-grand-mosque");
+      if (/\b(dress|wear|cover|clothes|clothing|modest|headscarf|abaya)\b/.test(t) && mosque) (facts.places ||= []).push(poiRecord(mosque));
+    }
+  }
+  if (topic.transport) {
+    const tw = {
+      dubai_metro: /\bmetro|nol\b/, dubai_tram: /\btram\b/, dubai_ferry_abra: /\bferry|abra|boat\b/, dubai_bus: /\bbus/, abu_dhabi_bus: /\bbus|hafilat\b/,
+      intercity_buses: /\bbus|abu dhabi|sharjah|al ain|between|from dubai|to dubai\b/, taxi: /\btaxi|uber|careem|cab\b/, car_rental: /\bcar|drive|driving|rent|rental|parking\b/,
+      tolls: /\btoll|salik|drive|driving|car\b/, airports: /\bairport|dxb|auh|shj|dwc|land|arriv|fly\b/, etihad_rail: /\btrain|rail\b/,
+    };
+    const pick = Object.keys(tw).filter(k => tr[k] && tw[k].test(t));
+    const use = pick.length ? pick : ["dubai_metro", "taxi"];
+    notes.transport = Object.fromEntries(use.slice(0, 4).map(k => [k, clip(tr[k], 2200)]));
+  }
+  if (Object.keys(notes).length) facts.notes = notes;
+  return fitFacts(facts, 13000);
+}
+
+// what an area should be good for, from the traveller's settings; and the bases of their plans
+const LOVE_STAY = { beach: ["beach", "resorts"], culture: ["culture", "souks"], museum: ["museums", "art", "culture"], desert: ["desert", "stargazing"],
+  mountain: ["mountains", "mountain", "hiking"], shopping: ["shopping"], food: ["food", "dining", "cafes"], themepark: ["themeparks"], nightlife: ["nightlife"],
+  nature: ["nature", "wildlife", "mangroves"], adventure: ["adventure", "adventure-base", "outdoors"], luxury: ["luxury", "resort-stay"], landmark: ["landmark", "first-timers"] };
+function staysWanted(ctx) {
+  const req = ctx.req || {}, tags = new Set(["first-timers"]), zones = new Set();
+  for (const [k, v] of Object.entries(req.prefs || {})) if ((v === "must" || v === "important") && LOVE_STAY[k]) LOVE_STAY[k].forEach(x => tags.add(x));
+  if (req.party?.children) tags.add("families");
+  if (req.budget?.tier === "budget") tags.add("budget");
+  if (req.party?.adults === 2 && !req.party?.children && !req.party?.seniors) tags.add("couples");
+  for (const p of ctx.plan ? [ctx.plan] : (ctx.plans || []).slice(0, 3)) for (const d of p.days || []) if (d.zone) zones.add(d.zone);
+  return { tags, zones };
+}
+
+// trim a JSON-able value to roughly n characters (arrays lose tail items, long strings are cut)
+function clip(v, n) {
+  const s = JSON.stringify(v);
+  if (!s || s.length <= n) return v;
+  if (Array.isArray(v)) { const out = []; let len = 2; for (const x of v) { const c = clip(x, Math.max(200, n / 3)); len += JSON.stringify(c).length + 1; if (len > n) break; out.push(c); } return out; }
+  if (v && typeof v === "object") {
+    const out = {}; let len = 2;
+    for (const [k, x] of Object.entries(v)) { if (k === "sources" || k === "coord_source" || k === "lat" || k === "lon") continue; const c = clip(x, Math.max(160, n / 3)); len += k.length + JSON.stringify(c).length + 4; if (len > n) break; out[k] = c; }
+    return out;
+  }
+  if (typeof v === "string") return v.slice(0, n);
+  return v;
+}
+function fitFacts(facts, n) {
+  let s = JSON.stringify(facts);
+  while (s.length > n) {
+    if (facts.places && facts.places.length > 3) facts.places.pop();
+    else if (facts.restaurants && facts.restaurants.length > 2) facts.restaurants.pop();
+    else if (facts.notes?.transport && Object.keys(facts.notes.transport).length > 1) delete facts.notes.transport[Object.keys(facts.notes.transport).pop()];
+    else return clip(facts, n);
+    s = JSON.stringify(facts);
+  }
+  return facts;
+}
+
+// ------------------------------------------------------------------ trip context
+const addDays = (iso, n) => new Date(new Date(iso + "T12:00:00").getTime() + n * 86400000).toISOString().slice(0, 10);
+const fmt = d => { const x = new Date(d + "T12:00:00"); return `${WEEKDAY[x.getDay()]} ${x.getDate()} ${MON[x.getMonth()]} ${x.getFullYear()}`; };
+export function tripContext(req, data, { plan = null, plans = null, where = "" } = {}) {
+  const tok = W.reviewTokens(req, data);
+  const lvl = l => DIMENSIONS.filter(d => req.prefs?.[d.id] === l).map(d => d.label);
+  const name = id => shortName(data.poisById?.get(id)?.name || data.pois.find(p => p.id === id)?.name || id);
+  const ctx = {
+    dates: tok.dates, first_day: req.start ? fmt(req.start) : null, last_day: req.start ? fmt(addDays(req.start, (req.days || 1) - 1)) : null,
+    days: req.days, travellers: tok.party,
+    loves: lvl("important"), must_have: lvl("must"), avoid: lvl("avoid"),
+    pace: req.pace, budget: W.TIER_LABEL[req.budget?.tier] || req.budget?.tier, car: !!req.car, vegetarian: !!req.vegetarian,
+    must_see: (req.mustSee || []).map(name), skip: (req.exclude || []).map(name),
+    flights: `arrive ${req.arrive?.airport} (${req.arrive?.time}), leave ${req.depart?.airport} (${req.depart?.time})`,
+    page: where,
+  };
+  if (plan) ctx.open_plan = { name: plan.name, days: plan.days.map(d => ({ day: d.i + 1, date: fmt(d.date),
+    base: data.stays.find(s => s.zone === d.zone)?.name, stops: (d.visits || []).map(name) })) };
+  else if (plans?.length) ctx.plans = plans.slice(0, 6).map(p => ({ plan: p.rank, name: p.name, match: p.scores?.overall,
+    stops: p.days.reduce((s, d) => s + (d.visits || []).length, 0), per_person_aed: p.cost?.perPerson,
+    driving_min: Math.round(p.days.reduce((s, d) => s + (d.items || []).filter(i => i.type === "travel").reduce((a, i) => a + (i.min || 0), 0), 0)),
+    bases: [...new Set(p.days.map(d => data.stays.find(s => s.zone === d.zone)?.name).filter(Boolean))] }));
+  return ctx;
+}
+
+// ------------------------------------------------------------------ grounding
+const TIME_RE = /\b(\d{1,2})(?:[:.](\d{2}))\s*(a\.?m\.?|p\.?m\.?)?|\b(\d{1,2})\s*(a\.?m\.?|p\.?m\.?)(?![a-z])/gi;
+const MONEY_RE = /(?:\b(?:aed|dhs?|dirhams?)\s?(\d[\d,]*(?:\.\d+)?))|(?:(\d[\d,]*(?:\.\d+)?)\s?(?:aed|dhs?|dirhams?)\b)/gi;
+function times(s) {
+  const out = [];
+  for (const m of String(s).matchAll(TIME_RE)) {
+    let h = +(m[1] ?? m[4]), min = +(m[2] ?? 0);
+    const ap = (m[3] ?? m[5] ?? "").toLowerCase().replace(/\./g, "");
+    if (h > 24 || min > 59) continue;
+    if (ap === "pm" && h < 12) h += 12;
+    if (ap === "am" && h === 12) h = 0;
+    out.push(h * 60 + min);
+  }
+  return out;
+}
+const moneyNums = s => [...String(s).matchAll(MONEY_RE)].map(m => +(m[1] ?? m[2]).replace(/,/g, ""));
+const allNums = s => new Set([...String(s).matchAll(/\d[\d,]*(?:\.\d+)?/g)].map(m => +m[0].replace(/,/g, "")));
+
+// Keep only sentences whose clock times and AED amounts appear in the source text (facts + trip context).
+export function ground(reply, source) {
+  const src = String(source);
+  const okTimes = new Set(times(src)), okNums = allNums(src);
+  const dropped = [];
+  const keepSentence = s => {
+    const bad = times(s).some(x => !okTimes.has(x)) || moneyNums(s).some(x => !okNums.has(x));
+    if (bad) dropped.push(s.trim());
+    return !bad;
+  };
+  const lines = String(reply || "").split(/\n/).map(line => {
+    const bullet = line.match(/^\s*([-*•]|\d+\.)\s+/);
+    const body = bullet ? line.slice(bullet[0].length) : line;
+    const kept = body.split(/(?<=[.!?])\s+(?=[A-Z"(])/).filter(keepSentence).join(" ");
+    return kept ? (bullet ? "- " + kept : kept) : null;
+  }).filter(x => x !== null);
+  return { text: lines.join("\n").replace(/\n{3,}/g, "\n\n").trim(), dropped };
+}
+
+// catalogue places a reply names, in order of appearance
+export function placesNamed(text, data, max = 6) {
+  const t = String(text || "").toLowerCase();
+  const hits = [];
+  for (const p of data.pois) {
+    const n = shortName(p.name).toLowerCase();
+    if (n.length < 5) continue;
+    const i = t.indexOf(n);
+    if (i >= 0) hits.push({ id: p.id, i, len: n.length });
+  }
+  // a longer name that contains a shorter one wins ("Sheikh Zayed Grand Mosque" over "Grand Mosque")
+  hits.sort((a, b) => a.i - b.i || b.len - a.len);
+  const out = [], spans = [];
+  for (const h of hits) { if (spans.some(([a, b]) => h.i >= a && h.i < b)) continue; spans.push([h.i, h.i + h.len]); out.push(h.id); }
+  return out.slice(0, max);
+}
+
+// ------------------------------------------------------------------ local answers (no K2)
+export function localAnswer(text, facts) {
+  const lines = [];
+  for (const p of (facts.places || []).slice(0, 3)) {
+    const bits = [p.status ? `Status: ${p.status}.` : "", p.hours ? `Hours: ${p.hours}` : "", p.price ? `Price: ${p.price}` : "", /\b(wear|dress|cover)/i.test(text) && p.dress_code ? `Dress: ${p.dress_code}` : ""].filter(Boolean);
+    lines.push(`- ${p.name} (${p.emirate}): ${bits.join(" ") || p.about}`);
+  }
+  const n = facts.notes || {};
+  for (const c of (n.climate || []).slice(0, 2)) lines.push(`- ${c.month} in ${c.place}: highs around ${c.avg_high_c} °C, lows ${c.avg_low_c} °C, sea ${c.sea_c} °C, about ${c.rain_days} rainy days; sunset ${c.sunset}.`);
+  if (n.ramadan?.length) lines.push(`- Ramadan ${n.ramadan[0].year}: ${n.ramadan[0].start} to ${n.ramadan[0].end}${n.ramadan[0].approx ? " (approximate, set by moon sighting)" : ""}.`);
+  if (n.rules?.length && !(facts.places || []).some(p => p.dress_code)) lines.push(...n.rules.slice(0, 2).map(r => `- ${r}`));
+  for (const r of (facts.restaurants || []).slice(0, 2)) lines.push(`- ${r.name} (${r.emirate}, ${r.cuisine}): ${r.why}`);
+  return lines.length ? `From Rihla's checked data:\n${lines.join("\n")}` : "";
+}
+
+// ------------------------------------------------------------------ nudges and quick questions
+// ctx: { where: "top"|"wizard:<screen>"|"results"|"plan"|"explore"|"gallery"|"globe"|"transit"|"how", req, plan }
+export function nudge(ctx) {
+  const req = ctx.req || {};
+  const month = req.start ? MONTHS[+req.start.slice(5, 7) - 1] : null;
+  const Month = month ? month[0].toUpperCase() + month.slice(1) : "January";
+  const hot = !!req.start && W.isHot(req);
+  const where = ctx.where || "top";
+  const ask = (label, text) => ({ label, text, mode: "ask" });
+  const fill = (label, placeholder) => ({ label, mode: "fill", placeholder });
+  const edit = (label, text) => ({ label, text, mode: "edit" });
+  const mosque = ask("Mosque dress code", "What should I wear to visit the Sheikh Zayed Grand Mosque?");
+  const weather = ask(`${Month} weather`, `What's the weather like in ${Month}, and is it a good time to visit?`);
+  const oneLine = fill("Plan from one sentence", "e.g. 6 days in late January for two, beaches and good food, mid budget, no early mornings");
+  let tease = "Questions about the UAE? Ask me about opening hours, dress codes or getting around, or describe your trip in one sentence.";
+  let chips = [oneLine, weather, mosque];
+  if (where === "plan" && ctx.plan) {
+    const d = Math.min(2, ctx.plan.days.length);
+    tease = `Want to change something? Just say it, for example "make day ${d} lighter".`;
+    chips = [edit(`Make day ${d} lighter`, `Make day ${d} lighter`), ask("What to book ahead", "What should I book ahead for this plan, and how?"), ask("Is day 1 all open?", "Is everything on day 1 open on that day of the week?")];
+  } else if (where === "results") {
+    tease = "Not sure which plan to pick? Ask me to compare them.";
+    chips = [ask("Least driving?", "Which plan has the least driving, and what do I give up for it?"), ask("Best for my wishes?", "Which plan fits my wishes best, and why?"), weather];
+  } else if (where.startsWith("wizard:")) {
+    const s = where.slice(7);
+    tease = s === "intro" ? "Rather not answer questions? Tell me your trip in one sentence and I'll fill them in." : "Stuck on a question? Ask me, or describe your trip in a sentence.";
+    if (s === "when") chips = [weather, ask("Ramadan on my dates?", "Does my trip overlap Ramadan, and what changes for visitors?"), oneLine];
+    else if (s === "who") chips = [ask("Best for kids", "Which places are best for young kids?"), ask("Wheelchair access", "Which big sights are fully wheelchair accessible?"), oneLine];
+    else if (s === "loves") chips = [ask("Best desert trip", "What's the best desert experience for a first visit?"), ask("Museums worth it", "Which museums are most worth the time?"), ask("Quiet beaches", "Which beaches are quieter and good for swimming?")];
+    else if (s === "style") chips = [ask("What to book ahead", "Which popular sights need booking ahead?"), ask("Friday closures", "What changes on Fridays for sightseeing?"), mosque];
+    else if (s === "budget") chips = [ask("Taxi costs", "How much do taxis cost, and how do they charge?"), ask("Metro or car?", "Is it easier to use the metro and taxis or to rent a car?"), ask("Cheap eats", "Where can I eat well for little money?")];
+    else if (s === "must") chips = [ask("Abu Dhabi musts", "What are the must-sees in Abu Dhabi?"), ask("Hidden gems", "What are some less crowded places worth visiting?"), mosque];
+    else if (s === "review") chips = [ask("Anything to know?", "Anything I should know for my dates?"), mosque, weather];
+    else chips = [oneLine, weather, mosque];
+  } else if (where === "transit") {
+    chips = [ask("DXB to Abu Dhabi", "How do I get from Dubai airport to Abu Dhabi?"), ask("How nol works", "How does the nol card work?"), ask("Taxi costs", "How much do taxis cost, and how do they charge?")];
+  } else if (where === "explore" || where === "gallery") {
+    chips = [ask("Louvre hours", "When is the Louvre Abu Dhabi open, and how much is a ticket?"), ask("Sunset spots", "Where are the best places to watch the sunset?"), mosque];
+  } else if (where === "globe") {
+    chips = [ask("Which airport?", "Which airport should I fly into for Dubai and Abu Dhabi?"), ask("Airport to city", "How do I get from Dubai airport to the city?"), weather];
+  }
+  if (hot && where !== "plan") tease = `${Month} in the UAE is very hot. Want me to keep outdoor stops to mornings and evenings? Ask me anything.`;
+  return { tease, chips };
+}
+
+// human words for edit ops (days are 0-based here)
+export function opText(op, data, plan) {
+  const nm = id => shortName(data.poisById?.get(id)?.name || id);
+  const lvl = { must: "can't miss", important: "love it", neutral: "neutral", avoid: "avoid" };
+  switch (op.op) {
+    case "remove": return `Remove ${nm(op.id)}`;
+    case "add": return `Add ${nm(op.id)} on day ${op.day + 1}`;
+    case "move": return `Move ${nm(op.id)} to day ${op.day + 1}`;
+    case "swap": return `Swap ${nm(op.out)} for ${nm(op.in)}`;
+    case "pace": return `Day ${op.day + 1}: ${op.value} pace`;
+    case "pref": return `${DIMENSIONS.find(d => d.id === op.dim)?.label || op.dim}: ${lvl[op.value] || op.value}`;
+    default: return op.op;
+  }
+}

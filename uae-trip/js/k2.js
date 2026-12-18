@@ -4,13 +4,23 @@ import { store } from "./util.js";
 
 export const K2_BASE = "https://api.uae-trip.workers.dev";
 
+// requests left today for this connection, as the Worker reports it (null until the first answer)
+export const quota = { left: null, limited: false };
+function noteQuota(left, limited = false) {
+  if (Number.isFinite(left)) quota.left = left;
+  if (limited) { quota.left = 0; quota.limited = true; }
+  window.dispatchEvent(new CustomEvent("rihla-k2-quota", { detail: { ...quota } }));
+}
+
 async function call(path, body, timeoutMs = 90000) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     const r = await fetch(K2_BASE + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: ctl.signal });
     const j = await r.json().catch(() => ({}));
+    if (r.status === 429) { noteQuota(0, true); const e = new Error(j.error || "daily AI limit reached"); e.limited = true; throw e; }
     if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+    noteQuota(j._left);
     return j;
   } catch (e) {
     if (e.name === "AbortError") throw new Error("K2 took too long to answer");
@@ -20,6 +30,7 @@ async function call(path, body, timeoutMs = 90000) {
 
 export const parseWishes = text => call("/parse", { text });
 export const editPlan = (request, plan, catalogue) => call("/edit", { request, plan, catalogue });
+export const askK2 = (question, history, trip, facts, page) => call("/chat", { question, history, trip, facts, page }, 60000);
 
 // Narration, cached per plan fingerprint
 export async function narrate(compact, fingerprint) {

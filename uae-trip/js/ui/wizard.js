@@ -161,12 +161,7 @@ async function aiParse() {
         <span class="muted small">${steps.length >= 6 ? "K2 answered all six questions; you'll see them together to check." : `K2 answered ${steps.length} of 6 questions; the rest take a few taps.`}</span></div>` : ""}`;
     icons();
     $("#ai-apply")?.addEventListener("click", () => {
-      applyK2(changes);
-      const q = R();
-      W.applyParty(q); W.applyDates(q); W.applyBudget(q);
-      steps.forEach(s => W.markDone(q, s, "k2"));
-      H.save(); H.renderDims(); H.renderPicked("must", "mustSee"); H.renderPicked("skip", "exclude");
-      const to = W.firstOpen(q);
+      const to = applyParsed(changes, steps);
       show(to);
       toast(to === "review" ? "K2 filled in everything. Check it and build." : `K2 filled in ${steps.length} of 6. A few quick questions left.`, 3600);
     });
@@ -176,6 +171,17 @@ async function aiParse() {
   } finally {
     btn.disabled = false; btn.innerHTML = `<i data-lucide="sparkles"></i> Understand`; icons();
   }
+}
+
+// K2's reading of a trip description, as a list of changes (shared with the assistant)
+export const parsePreview = r => ({ changes: k2Changes(r), steps: W.stepsFromParse(r) });
+export function applyParsed(changes, steps) {
+  applyK2(changes);
+  const q = R();
+  W.applyParty(q); W.applyDates(q); W.applyBudget(q);
+  steps.forEach(s => W.markDone(q, s, "k2"));
+  H.save(); H.renderDims(); H.renderPicked("must", "mustSee"); H.renderPicked("skip", "exclude");
+  return W.firstOpen(q);
 }
 
 function k2Changes(r) {
