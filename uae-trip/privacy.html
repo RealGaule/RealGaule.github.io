@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy — Rihla</title>
+<meta name="description" content="What Rihla, the UAE trip planner, keeps about you (almost nothing) and where your words go when you use the AI assistant.">
+<meta name="theme-color" content="#1d2550">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath fill='%23b0802a' d='M32 4l7.4 10.6L52 12l-2.6 12.6L60 32l-10.6 7.4L52 52l-12.6-2.6L32 60l-7.4-10.6L12 52l2.6-12.6L4 32l10.6-7.4L12 12l12.6 2.6z'/%3E%3Ccircle cx='32' cy='32' r='9' fill='%231d2550'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Aref+Ruqaa:wght@700&family=Inter:wght@400;500;600;700&family=Reem+Kufi:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/rihla.css">
+<script>
+  try { const t = localStorage.getItem("rihla.theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<style>
+  .pv { max-width: 46em; margin: 0 auto; padding: 40px 20px 72px; }
+  .pv h1 { margin: .2em 0 .1em; }
+  .pv h2 { font-size: 1.15rem; margin: 2em 0 .5em; }
+  .pv p, .pv li { line-height: 1.65; }
+  .pv ul { padding-left: 1.2em; }
+  .pv .tldr { padding: 18px 22px; border-radius: 14px; margin-top: 18px; }
+  .pv .tldr li { margin: .25em 0; }
+  .pv code { font-size: .9em; }
+  .pv table { border-collapse: collapse; width: 100%; font-size: .95em; }
+  .pv th, .pv td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line, #e6dcc6); }
+  .pv .clear-row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  .pv .back { display: inline-flex; gap: 6px; align-items: center; text-decoration: none; }
+</style>
+</head>
+<body>
+<main class="pv" id="main">
+  <a class="back" href="./">← Back to Rihla</a>
+  <h1>Privacy</h1>
+  <p class="muted small">Last updated 19 December 2026</p>
+
+  <div class="tldr card">
+    <ul>
+      <li><b>No accounts, no cookies, no ads, no analytics trackers.</b></li>
+      <li>Your trip settings are kept in your own browser, not on a server.</li>
+      <li>Only when you use an AI feature is the text you typed sent to the K2 model to write a reply. Rihla does not log or keep that text.</li>
+      <li>Rihla never stores your IP address. The abuse limit and the visitor map use only a salted one-way hash, which is deleted within two days.</li>
+    </ul>
+  </div>
+
+  <h2>1. What stays in your browser</h2>
+  <p>The planner runs in your browser. It saves these items in your browser's own storage, and they never leave your device unless you share a link:</p>
+  <table>
+    <tr><th>Where</th><th>What</th></tr>
+    <tr><td><code>localStorage</code>, keys starting with <code>rihla.</code></td><td>Your trip settings (dates, travellers, interests, must-sees), AI plan summaries already written for you (so they are not requested twice), display choices (theme, currency, map style), and whether you have visited before or hidden the travel notice.</td></tr>
+    <tr><td><code>sessionStorage</code>, keys starting with <code>rihla.</code></td><td>The assistant chat for the current tab. It is removed when you close the tab.</td></tr>
+  </table>
+  <div class="clear-row">
+    <button class="btn" id="pv-clear" type="button">Delete my Rihla data from this browser</button>
+    <span class="small muted" id="pv-clear-msg" role="status"></span>
+  </div>
+
+  <h2>2. What is sent when you use the AI features</h2>
+  <p>The assistant bubble, "describe your trip in one sentence", "change this plan" and the plan summaries use <b>K2</b>, a language model built in the UAE by MBZUAI's Institute of Foundation Models. When you use one of them, Rihla's small server (a Cloudflare Worker) passes on:</p>
+  <ul>
+    <li>the text you typed and, for the chat, your last few messages;</li>
+    <li>your trip settings and the open plan, if any;</li>
+    <li>the checked facts Rihla picked for the question, such as opening hours and prices.</li>
+  </ul>
+  <p>The model writes a reply, and the Worker sends it back to your browser. Rihla does not keep a copy of your text or of the reply. The model provider processes the request under its own terms. <b>Please do not type personal details</b> such as passport numbers, phone numbers or payment details. The planner never needs them.</p>
+  <p>Nothing an AI suggests changes your trip until you press <b>Apply</b>, and every applied change can be undone.</p>
+
+  <h2>3. Abuse limits</h2>
+  <p>The AI features are free, so each connection gets a daily allowance (30 requests) to keep the service within budget. The counter is stored under a salted one-way hash of your IP address and the date, not the address itself. It deletes itself after two days. A site-wide daily total is kept the same way.</p>
+
+  <h2>4. Visitor map</h2>
+  <p>The "Our visitors" globe counts each connection once a day, under the approximate city and country that Cloudflare reports for it. Only the totals per city and country are kept. A salted hash notes that a connection was already counted today, and it is deleted after 24 hours.</p>
+
+  <h2>5. Share links</h2>
+  <p>"Share" puts your trip settings into the link itself. Nothing is stored on a server, and anyone who opens the link sees the same trip.</p>
+
+  <h2>6. Services your browser contacts</h2>
+  <p>Like any website, the page loads files from other services. Each of them receives your IP address and basic browser details when it does, and its own privacy policy applies:</p>
+  <ul>
+    <li>GitHub Pages, which hosts the site, and Cloudflare, which runs the AI Worker;</li>
+    <li>Google Fonts, for the typefaces;</li>
+    <li>OpenStreetMap and OpenFreeMap map tiles, EOX satellite imagery and AWS terrain tiles;</li>
+    <li>Wikimedia Commons, for place photos.</li>
+  </ul>
+  <p>Links to Google Maps or official sites open those sites. Nothing is sent to them until you click.</p>
+
+  <h2>7. What Rihla does not do</h2>
+  <ul>
+    <li>No accounts, logins or payments. Rihla does not book anything for you.</li>
+    <li>No selling or sharing of data, no advertising and no profiling.</li>
+    <li>No decisions with legal or similar effects. Rihla suggests plans, and you decide.</li>
+  </ul>
+
+  <h2>8. Questions</h2>
+  <p>Rihla is an independent research prototype. For questions or requests, use the contact details on the <a href="https://realgaule.github.io/" rel="noopener">author's homepage</a>.</p>
+</main>
+<script>
+  document.getElementById("pv-clear").addEventListener("click", () => {
+    let n = 0;
+    for (const st of [localStorage, sessionStorage]) {
+      try { Object.keys(st).filter(k => k.startsWith("rihla.")).forEach(k => { st.removeItem(k); n++; }); } catch (e) {}
+    }
+    document.getElementById("pv-clear-msg").textContent = n ? `Deleted ${n} item${n === 1 ? "" : "s"}.` : "Nothing to delete. Rihla has no data in this browser.";
+  });
+</script>
+</body>
+</html>

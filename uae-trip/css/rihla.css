@@ -1108,6 +1108,7 @@ html.k2-on .ast-fab { display: grid; }
 .ast-send:disabled { opacity: .45; cursor: default; }
 .ast-send svg { width: 19px; height: 19px; }
 .ast-foot { padding: 0 14px 10px; text-align: center; font-size: .68rem; color: var(--muted); }
+.ast-foot a { color: inherit; text-decoration: underline; }
 
 :root[data-theme="dark"] .ast-msg.me { background: linear-gradient(170deg, #e2bd6a, #c99a3f); color: #10152e; }
 :root[data-theme="dark"] .ast-fab { box-shadow: 0 12px 30px rgba(0, 0, 0, .5), inset 0 0 0 1.5px rgba(243, 207, 122, .6); }

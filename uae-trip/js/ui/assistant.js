@@ -64,7 +64,7 @@ export function setupAssistant(state, hooks) {
         <textarea id="ast-in" rows="1" maxlength="600"></textarea>
         <button type="submit" class="ast-send" id="ast-send" aria-label="Send"><i data-lucide="arrow-up"></i></button>
       </form>
-      <div class="ast-foot">K2 can be wrong. Hours and prices come from Rihla's checked data; changes need your OK.</div>
+      <div class="ast-foot">K2 can be wrong. Hours and prices come from Rihla's checked data; changes need your OK. <a href="privacy.html" target="_blank" rel="noopener">Privacy</a></div>
     </section>`);
   $("#ast-fab").addEventListener("click", () => (isOpen() ? close() : open()));
   $("#ast-close").addEventListener("click", () => close());

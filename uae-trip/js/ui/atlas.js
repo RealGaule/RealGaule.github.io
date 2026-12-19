@@ -141,7 +141,7 @@ function panel(it) {
   const p = $("#g-panel");
   if (!p) return;
   if (!it) {
-    p.innerHTML = `<h3>Fifteen places in 3D</h3><p class="small">Choose a picture on the map or below. Landmarks and heritage sites stand where they really are, at their real size; landscapes open with a slow flight around them.</p>
+    p.innerHTML = `<h3>${hooks.items.length} places in 3D</h3><p class="small">Choose a picture on the map or below. Heritage sites stand where they really are, at their real size; landscapes open with a slow flight around them.</p>
       <p class="small muted">Drag to pan, right-drag or two fingers to turn and tilt, Ctrl + scroll to zoom.</p>`;
     return;
   }

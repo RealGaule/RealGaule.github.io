@@ -11,7 +11,7 @@ export async function setupGallery(state) {
   const grid = $("#g-grid");
   if (!grid) return;
   try { items = await (await fetch("data/gallery.json")).json(); } catch { $("#gallery").hidden = true; return; }
-  $("#g-filters").innerHTML = GROUPS.map(([k, l]) => `<button class="chip${k === "all" ? " on" : ""}" data-g="${k}">${esc(l)}</button>`).join("");
+  $("#g-filters").innerHTML = GROUPS.filter(([k]) => k === "all" || items.some(i => i.group === k)).map(([k, l]) => `<button class="chip${k === "all" ? " on" : ""}" data-g="${k}">${esc(l)}</button>`).join("");
   $$("#g-filters [data-g]").forEach(b => b.addEventListener("click", () => {
     filter = b.dataset.g; $$("#g-filters .chip").forEach(x => x.classList.toggle("on", x === b)); render(state);
   }));
