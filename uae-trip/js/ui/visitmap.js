@@ -12,7 +12,6 @@ export function setupVisitMap() {
   if (!box) return;
   const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); draw(box).catch(() => { box.querySelector(".vmap-cap").textContent = "Visitor map is not available right now."; }); } }, { rootMargin: "300px" });
   io.observe(box);
-  box.querySelector(".vmap-head a")?.addEventListener("click", () => setTimeout(() => document.querySelector('#globe [data-mode="visitors"]')?.click(), 50));
 }
 
 async function draw(box) {
