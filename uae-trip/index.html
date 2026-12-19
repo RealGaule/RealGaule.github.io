@@ -27,6 +27,7 @@
     </a>
     <nav class="nav" aria-label="Main">
       <a href="#planner" class="hide-sm">Plan a trip</a>
+      <a href="#checker" class="hide-sm">Check a plan</a>
       <a href="#explore" class="hide-sm">Explore</a>
       <a href="#gallery" class="hide-sm">3D gallery</a>
       <a href="#globe" class="hide-sm">Flights</a>
@@ -64,7 +65,7 @@
       <div class="chips" id="hero-presets" aria-label="Quick start"></div>
       <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
         <a class="btn btn-gold" href="#planner"><i data-lucide="compass"></i> Start planning</a>
-        <a class="btn btn-ghost" href="#how">How it works</a>
+        <a class="btn btn-ghost" href="#checker"><i data-lucide="list-checks"></i> Check an itinerary</a>
       </div>
       <div class="hero-stats" id="hero-stats"></div>
     </div>
@@ -106,6 +107,22 @@
         <g fill="#b0802a"><path d="M200 0l5 8-5 8-5-8z"/></g>
       </svg>
     </div>
+  </div>
+</section>
+
+<section class="checker" id="checker">
+  <div class="wrap">
+    <div class="divider"><i data-lucide="list-checks"></i></div>
+    <h2>Check any itinerary</h2>
+    <p class="muted" style="max-width:52em">Got a plan from a chatbot, a blog or a friend? Paste it. Rihla's agent reads every stop, checks it against data verified this month (closures, seasons, opening days and hours, travel times, midday heat) and fixes what does not work. Every fix is checked again before you see it.</p>
+    <form class="ck-form card" id="ck-form">
+      <label for="ck-text" class="sr-only">Your itinerary</label>
+      <textarea id="ck-text" rows="8" maxlength="12000" placeholder="Paste an itinerary with dates, times and places, e.g.&#10;Monday 18 January 2027&#10;10:00–12:30 Louvre Abu Dhabi&#10;13:30–15:00 Sheikh Zayed Grand Mosque"></textarea>
+      <div class="ck-row"><span class="small muted">Examples:</span><span class="chips" id="ck-examples"></span><span class="ck-sp"></span>
+        <button class="btn btn-gold" id="ck-go" type="submit"><i data-lucide="shield-check"></i> Check it</button></div>
+      <p class="small muted ck-note">Uses K2 (UAE-built AI) to read your text; your words are not stored (<a href="privacy.html">privacy</a>). Places Rihla has no data for are listed, not guessed.</p>
+    </form>
+    <div id="ck-out" hidden></div>
   </div>
 </section>
 

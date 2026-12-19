@@ -11,6 +11,7 @@ import { setupExplore } from "./ui/explore.js";
 import { setupGallery } from "./ui/gallery.js";
 import { setupGlobe, countVisit } from "./ui/globe.js";
 import { setupVisitMap } from "./ui/visitmap.js";
+import { setupChecker } from "./ui/checker.js";
 import { setupTransit } from "./ui/transit.js";
 import { setupAssistant } from "./ui/assistant.js";
 
@@ -67,6 +68,7 @@ async function boot() {
   setupGallery(state);
   setupGlobe();
   setupVisitMap();
+  setupChecker(state);
   setupTransit(state);
   countVisit();
   k2Online().then(ok => { state.k2 = ok; document.documentElement.classList.toggle("k2-on", ok); document.documentElement.classList.toggle("k2-off", !ok); });

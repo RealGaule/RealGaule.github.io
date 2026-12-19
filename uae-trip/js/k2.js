@@ -29,6 +29,9 @@ async function call(path, body, timeoutMs = 90000) {
 }
 
 export const parseWishes = text => call("/parse", { text });
+// itinerary checker: pasted text -> "date | start | end | place" lines; one step of the agent loop (tools run in the browser)
+export const extractItinerary = text => call("/extract", { text }, 60000);
+export const agentStep = (task_id, messages, tools, tool_choice) => call("/agent-step", { task_id, messages: messages.filter(m => m.role !== "system"), tools, tool_choice }, 70000);
 export const editPlan = (request, plan, catalogue) => call("/edit", { request, plan, catalogue });
 export const askK2 = (question, history, trip, facts, page) => call("/chat", { question, history, trip, facts, page }, 60000);
 

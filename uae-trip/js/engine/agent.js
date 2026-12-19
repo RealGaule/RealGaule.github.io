@@ -1,0 +1,209 @@
+// Rihla — the agent: K2 decides which tool to call; the tools run here, on Rihla's checked data.
+// Pure module (no DOM). The model is injected (`callModel`), so the same loop runs in the browser (via the Worker)
+// and in Node tests (direct API). Every step is reported through `onStep` for the visible trace.
+import { checkItinerary, matchPlace, hhmm } from "./check.js";
+import { plan } from "./plan.js";
+import { INTERESTS } from "./dims.js";
+import { ground } from "./assist.js";
+
+const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+const short = n => String(n).split(/\s[—–-]\s|\s\(/)[0].trim();
+const hoursText = p => DAYS.map(d => { const h = p.hours?.[d]; return `${d} ${h === undefined || h === null ? "?" : h === "24h" ? "24h" : h.length ? h.map(x => x.join("-")).join(",") : "closed"}`; }).join("; ");
+
+export const SYSTEM = `You are Rihla, a trip-planning agent for visitors to the UAE. You work with tools that read Rihla's checked data (195 places with opening days and hours, closures, seasons, prices, driving times).
+Rules:
+- Every fact about a place (open or closed, hours, season, price, travel time) must come from a tool result. Never state hours or prices from memory.
+- If the user pasted an itinerary: read every visit from it (only places to visit: no meals, hotels, transfers or free time) and call check_itinerary once with all days and stops (place = the venue's name, start/end = HH:MM, date = YYYY-MM-DD; infer dates from the text and today's date). For each problem marked severity "hard", call find_alternatives for that stop. Then call finish with the problems and a corrected itinerary that keeps everything that was fine.
+- If the user describes a trip they want: call plan_trip with their dates, party, interests and must-sees (use search_places first if a name is unclear). Then call finish summarising the best plan.
+- Say a place is not in Rihla's data only if check_itinerary listed it under not_in_rihla_data or search_places found nothing; do not guess hours for those.
+- Do not name a source (website, newspaper) unless a tool result gives it for that place. Do not describe where a place is or how far it is unless a tool result says so (km_away, travel_time).
+- Be brief. You must call a tool at every step; the answer goes in finish.`;
+
+const S = (props, req) => ({ type: "object", properties: props, required: req || Object.keys(props), additionalProperties: false });
+const STOP = S({ place: { type: "string" }, start: { type: "string", description: "HH:MM" }, end: { type: "string", description: "HH:MM" } }, ["place"]);
+const ITIN = S({ days: { type: "array", items: S({ date: { type: "string", description: "YYYY-MM-DD" }, stops: { type: "array", items: STOP } }) } });
+export const TOOLS = [
+  { name: "search_places", description: "Find places in Rihla's data by name or keyword. Returns ids, names, status.", parameters: S({ query: { type: "string" } }) },
+  { name: "get_place", description: "Checked facts for one place: status, opening hours by weekday, season, price, booking, dress code, source and date checked.", parameters: S({ place: { type: "string", description: "id or name" } }) },
+  { name: "check_itinerary", description: "Check a day-by-day itinerary against Rihla's data: closures, seasons, weekly closing days, opening hours, impossible transfers, midday heat. Returns problems with evidence.", parameters: ITIN },
+  { name: "travel_time", description: "Driving time and distance between two places (free-flow, no traffic).", parameters: S({ from: { type: "string" }, to: { type: "string" } }) },
+  { name: "find_alternatives", description: "Up to 3 open places similar to a given place, near it, open on a given date.", parameters: S({ place: { type: "string" }, date: { type: "string", description: "YYYY-MM-DD" } }) },
+  { name: "plan_trip", description: "Build and check 4 alternative day-by-day plans with Rihla's planner.", parameters: S({
+    start_date: { type: "string", description: "YYYY-MM-DD, first day" }, days: { type: "integer", description: "calendar days, 1-14" },
+    adults: { type: "integer" }, children: { type: "integer" }, seniors: { type: "integer" },
+    interests: { type: "array", items: { type: "string", enum: INTERESTS } }, must_see: { type: "array", items: { type: "string" } },
+    pace: { type: "string", enum: ["relaxed", "balanced", "packed"] }, budget: { type: "string", enum: ["budget", "mid", "luxury"] }, car: { type: "boolean" },
+    arrive_airport: { type: "string", enum: ["DXB", "AUH", "SHJ", "DWC", "RKT"] } }, ["start_date", "days", "adults"]) },
+  { name: "finish", description: "Final answer to the user. Call exactly once, last.", parameters: S({
+    summary: { type: "string", description: "2-3 short plain sentences: what was wrong and that it was fixed; the fixes go in problems" },
+    problems: { type: "array", items: S({ day: { type: "integer" }, place: { type: "string" }, problem: { type: "string" }, fix: { type: "string" } }) },
+    fixed_itinerary: ITIN }, ["summary", "problems"]) },
+].map(f => ({ type: "function", function: f }));
+
+// Step 1 of "check": turn pasted text into an itinerary with strict JSON output (more reliable than a forced tool call).
+export const EXTRACT_SCHEMA = { type: "object", additionalProperties: false, required: ["days"], properties: { days: { type: "array", items: { type: "object", additionalProperties: false, required: ["date", "stops"],
+  properties: { date: { type: "string", description: "YYYY-MM-DD" }, stops: { type: "array", items: { type: "object", additionalProperties: false, required: ["place", "start", "end"],
+    properties: { place: { type: "string", description: "venue name only" }, start: { type: "string", description: "HH:MM or empty" }, end: { type: "string", description: "HH:MM or empty" } } } } } } } } };
+export const extractPrompt = (text, today) => `Today is ${today}. Read the travel itinerary below and list every place to visit, one per line, in this exact format:
+YYYY-MM-DD | HH:MM | HH:MM | venue name
+(date; start; end, 24-hour, leave a time empty if not given; the venue's name only, without the activity). Infer the year and dates from the text and today's date. Skip meals, hotels, airports, transfers and free time. Output only the lines.
+
+${text}`;
+// parse the extraction lines into an itinerary
+export function parseExtract(out) {
+  const days = new Map();
+  for (const line of String(out || "").split(/\n/)) {
+    const m = line.match(/(\d{4}-\d{2}-\d{2})\s*\|\s*([0-9:.apmAPM ]*)\|\s*([0-9:.apmAPM ]*)\|\s*(.+?)\s*$/);
+    if (!m) continue;
+    if (!days.has(m[1])) days.set(m[1], []);
+    days.get(m[1]).push({ place: m[4].replace(/^[-*•\s]+/, ""), start: m[2].trim(), end: m[3].trim() });
+  }
+  return { days: [...days.entries()].sort().map(([date, stops]) => ({ date, stops })) };
+}
+
+const find = (data, q) => (data.poisById.get(q) ? data.poisById.get(q) : matchPlace(String(q), data)?.p || null);
+
+export function makeTools(data, state = {}) {
+  return {
+    search_places: ({ query }) => {
+      const m = matchPlace(query, data);
+      const words = String(query).toLowerCase().split(/\W+/).filter(w => w.length > 2);
+      const scored = data.pois.map(p => ({ p, s: (m?.p === p ? 10 : 0) + words.filter(w => (p.name + " " + (p.aliases || []).join(" ") + " " + p.category).toLowerCase().includes(w)).length }))
+        .filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 5);
+      const res = scored.map(({ p }) => ({ id: p.id, name: short(p.name), emirate: p.emirate, category: p.category, status: p.status }));
+      return { result: res.length ? res : { none: `No place matching "${query}" in Rihla's data.` }, view: `${res.length} match${res.length === 1 ? "" : "es"} for “${query}”${res[0] ? `: ${res[0].name}` : ""}` };
+    },
+    get_place: ({ place }) => {
+      const p = find(data, place);
+      if (!p) return { result: { none: `"${place}" is not in Rihla's data.` }, view: `“${place}” is not in Rihla's data` };
+      const r = { id: p.id, name: p.name, status: p.status, closed_until: p.closed_until || null, hours: hoursText(p), hours_note: p.hours_note, months_open: p.months_open.length === 12 ? "all year" : p.months_open,
+        price_aed: p.price_aed, booking: p.booking, dress_code: p.dress_code, setting: p.setting, typical_visit_min: p.duration_min,
+        source: p.sources?.[0]?.url || p.url, last_checked: p.last_checked, confidence: p.confidence };
+      return { result: r, view: `${short(p.name)}: ${p.status.replace("_", " ")}, checked ${p.last_checked}`, place: p.id };
+    },
+    check_itinerary: (itin) => {
+      const r = checkItinerary(itin, data);
+      state.lastCheck = { itinerary: itin, ...r };
+      if (state.checks = (state.checks || 0) + 1, state.checks > 1 && (!state.best || r.summary.hard < state.best.hard)) state.best = { itinerary: itin, hard: r.summary.hard };
+      const issues = r.issues.filter(i => i.severity !== "info").map(i => ({ day: i.day, place: i.stop, severity: i.severity, kind: i.kind, text: i.text, checked: i.evidence?.last_checked, confidence: i.evidence?.confidence, match: i.match }));
+      const unmatched = r.stops.filter(s => !s.id).map(s => s.name);
+      return { result: { summary: { stops: r.summary.visits, checked: r.summary.checked, hard: r.summary.hard, soft: r.summary.soft }, issues, not_in_rihla_data: unmatched },
+        view: `Checked ${r.summary.checked} of ${r.summary.visits} stops against Rihla's data: ${r.summary.hard} problem${r.summary.hard === 1 ? "" : "s"}${r.summary.soft ? `, ${r.summary.soft} warning${r.summary.soft === 1 ? "" : "s"}` : ""}` };
+    },
+    travel_time: ({ from, to }) => {
+      const a = find(data, from), b = find(data, to);
+      if (!a || !b) return { result: { none: `Unknown place: ${!a ? from : to}` }, view: `Travel time: unknown place` };
+      const d = data.geo.drive(a.id, b.id);
+      return { result: { from: short(a.name), to: short(b.name), drive_min: d.min, km: d.km, note: "free-flow; add time at rush hour" }, view: `${short(a.name)} → ${short(b.name)}: ${d.min} min by car` };
+    },
+    find_alternatives: ({ place, date }) => {
+      const p = find(data, place);
+      if (!p) return { result: { none: `"${place}" is not in Rihla's data.` }, view: `No alternatives: unknown place` };
+      const dow = date ? DAYS[(new Date(date + "T12:00:00Z").getUTCDay() + 6) % 7] : null, month = date ? +date.slice(5, 7) : null;
+      const tags = Object.entries(p.tags || {}).filter(([, v]) => v >= 2).map(([k]) => k);
+      const alts = data.pois.filter(q => q.id !== p.id && q.status === "open" && (!month || q.months_open.includes(month)) && (!dow || !Array.isArray(q.hours?.[dow]) || q.hours[dow].length > 0))
+        .map(q => { let km; try { km = data.geo.drive(p.id, q.id).km; } catch { km = 999; } return { q, km, s: (q.category === p.category ? 3 : 0) + tags.filter(t => (q.tags?.[t] || 0) >= 2).length + q.signature - km / 25 }; })
+        .filter(x => x.km < 60).sort((a, b) => b.s - a.s).slice(0, 3);
+      const res = alts.map(({ q, km }) => ({ id: q.id, name: short(q.name), category: q.category, km_away: Math.round(km), hours: dow ? (q.hours?.[dow] === "24h" ? "24h" : (q.hours?.[dow] || []).map(x => x.join("-")).join(",") || "?") : undefined, confidence: q.confidence }));
+      return { result: res, view: `Alternatives to ${short(p.name)}: ${res.map(r => r.name).join(", ") || "none"}` };
+    },
+    plan_trip: (a) => {
+      const prefs = {};
+      for (const i of a.interests || []) prefs[i] = "important";
+      const must = (a.must_see || []).map(n => find(data, n)).filter(Boolean);
+      const req = { start: a.start_date, days: Math.max(1, Math.min(14, a.days || 4)), pace: a.pace || "balanced",
+        arrive: { airport: a.arrive_airport || "DXB", time: "morning" }, depart: { airport: a.arrive_airport || "DXB", time: "evening" },
+        party: { adults: Math.max(1, a.adults || 2), children: a.children || 0, seniors: a.seniors || 0 }, budget: { tier: a.budget || "mid" }, car: !!a.car,
+        prefs, mustSee: must.filter(p => p.status === "open" || p.status === "seasonal").map(p => p.id), exclude: [], wz: {} };
+      const out = plan(data, req);
+      state.req = req; state.plans = out.plans;
+      const skipped = must.filter(p => !(p.status === "open" || p.status === "seasonal")).map(p => `${short(p.name)} (${p.status.replace("_", " ")})`);
+      const res = out.plans.map(p => {
+        const itin = { days: p.days.map(d => ({ date: d.date, stops: (d.items || []).filter(i => i.type === "visit").map(i => ({ place: data.poisById.get(i.id).name, start: hhmm(i.at), end: hhmm(i.at + i.dur) })) })) };
+        const c = checkItinerary(itin, data);
+        return { key: p.key, name: p.name, match_pct: p.scores?.match ?? null, hard_problems: c.summary.hard, days: itin.days.map(d => ({ date: d.date, stops: d.stops.map(s => `${s.start} ${short(s.place)}`) })) };
+      });
+      return { result: { plans: res, must_see_not_scheduled: skipped }, view: `Built ${res.length} plans; each re-checked: ${res.map(r => r.hard_problems).join("/")} hard problems${skipped.length ? `; left out ${skipped.join(", ")}` : ""}` };
+    },
+  };
+}
+
+// Keep only what the tools said: sentences with a time, an AED amount or a web domain that no tool result contains are dropped.
+const DOMAIN = /\b([a-z0-9-]+\.)+(com|ae|org|net|gov)\b/gi;
+export function groundFinal(fin, messages) {
+  // allowed: what the tools returned, what the user wrote, and the times of the agent's own (re-checked) schedule
+  const src = messages.filter(m => m.role === "tool" || m.role === "user").map(m => m.content).join(" \n ") + " \n " + JSON.stringify(fin.fixed_itinerary || {});
+  const low = src.toLowerCase();
+  let dropped = 0;
+  const clean = t => {
+    if (!t) return t;
+    const g = ground(t, src); dropped += g.dropped.length;
+    return g.text.split(/(?<=[.!?])\s+/).filter(sen => { const bad = (sen.match(DOMAIN) || []).some(d => !low.includes(d.toLowerCase())); if (bad) dropped++; return !bad; }).join(" ");
+  };
+  const final = { ...fin, summary: clean(fin.summary), problems: (fin.problems || []).map(p => ({ ...p, problem: clean(p.problem), fix: clean(p.fix) })) };
+  return { final, dropped };
+}
+
+// One agent run. callModel(messages, tools, toolChoice) -> { message: {content, tool_calls}, usage }.
+export async function runAgent({ task, data, callModel, onStep = () => {}, maxSteps = 12, firstTool = null, itinerary = null, today = new Date().toISOString().slice(0, 10) }) {
+  const state = {}, tools = makeTools(data, state), trace = [];
+  const messages = [{ role: "system", content: SYSTEM }, { role: "user", content: `Today is ${today}.\n\n${task}` }];
+  let usage = { prompt_tokens: 0, completion_tokens: 0 }, calls = 0;
+  if (itinerary) {   // the code makes the first tool call itself; the model continues from its result
+    const t0 = Date.now(), out = tools.check_itinerary(itinerary);
+    trace.push({ tool: "check_itinerary", args: itinerary, view: out.view, ms: Date.now() - t0 }); onStep(trace.at(-1), trace);
+    messages.push({ role: "assistant", content: "", tool_calls: [{ id: "call_check_0", type: "function", function: { name: "check_itinerary", arguments: JSON.stringify(itinerary) } }] });
+    messages.push({ role: "tool", tool_call_id: "call_check_0", content: JSON.stringify(out.result).slice(0, 12000) });
+  }
+  for (let step = 0; step < maxSteps; step++) {
+    const t0 = Date.now();
+    if (step === maxSteps - 2 && !state.nudged) { state.nudged = true; messages.push({ role: "user", content: "Please call finish now with what you have." }); }
+    const r = await callModel(messages, TOOLS, step === 0 && firstTool ? { type: "function", function: { name: firstTool } } : "required");
+    calls++; usage.prompt_tokens += r.usage?.prompt_tokens || 0; usage.completion_tokens += r.usage?.completion_tokens || 0;
+    const msg = r.message || {};
+    const tcs = msg.tool_calls || [];
+    if (!tcs.length && (state.badSteps = (state.badSteps || 0) + 1) <= 3) {   // a tool call was required: retry the step
+      trace.push({ tool: "retry", view: "Model reply was not a tool call; asking again", ms: Date.now() - t0 }); onStep(trace.at(-1), trace);
+      step--; continue;
+    }
+    if (!tcs.length) {   // gave up asking: accept clean text as the final answer
+      const text = (msg.content || "").trim();
+      const fin = { summary: /^<|ifm\|/.test(text) ? "" : text, problems: [] };
+      trace.push({ tool: "finish", view: "Answer written", ms: Date.now() - t0 }); onStep(trace.at(-1), trace);
+      return { ok: !!fin.summary, final: fin, trace, state, usage, calls, finishedBy: "text" };
+    }
+    messages.push({ role: "assistant", content: msg.content || "", tool_calls: tcs });
+    for (const tc of tcs) {
+      const name = tc.function?.name; let args = {};
+      try { args = JSON.parse(tc.function?.arguments || "{}"); } catch { args = null; }
+      if (name === "finish" && args) {
+        // adapt: re-check the agent's own corrected itinerary; one revision round if it still has hard problems
+        if (args.fixed_itinerary?.days?.length) {
+          let rc = checkItinerary(args.fixed_itinerary, data);
+          if (state.best && state.best.hard < rc.summary.hard) {   // the model checked a better version itself: use that one
+            args.fixed_itinerary = state.best.itinerary; rc = checkItinerary(args.fixed_itinerary, data);
+            trace.push({ tool: "recheck", view: "Used the best version the agent had already checked", ms: 0 }); onStep(trace.at(-1), trace);
+          }
+          const hard = rc.issues.filter(i => i.severity === "hard");
+          state.fixCheck = rc;
+          if (hard.length && !state.revised) {
+            state.revised = true;
+            trace.push({ tool: "recheck", view: `Re-checked the corrected plan: ${hard.length} problem${hard.length > 1 ? "s" : ""} left, revising`, ms: Date.now() - t0 }); onStep(trace.at(-1), trace);
+            messages.push({ role: "tool", tool_call_id: tc.id, content: JSON.stringify({ not_accepted: "Your corrected itinerary still has problems. Fix them and call finish again.", issues: hard.map(i => ({ day: i.day, place: i.stop, text: i.text })) }) });
+            continue;
+          }
+          trace.push({ tool: "recheck", view: hard.length ? `Re-checked the corrected plan: ${hard.length} problem${hard.length > 1 ? "s" : ""} still flagged` : "Re-checked the corrected plan: no problems", ms: 0 }); onStep(trace.at(-1), trace);
+        }
+        const g = groundFinal(args, messages);
+        trace.push({ tool: "finish", view: g.dropped ? `Answer written (${g.dropped} unsupported detail${g.dropped > 1 ? "s" : ""} removed)` : "Answer written", ms: Date.now() - t0 }); onStep(trace.at(-1), trace);
+        return { ok: true, final: g.final, dropped: g.dropped, trace, state, usage, calls, finishedBy: "finish" };
+      }
+      let out;
+      if (!tools[name] || !args) out = { result: { error: !args ? "arguments were not valid JSON" : `unknown tool ${name}` }, view: `Tool error (${name})` };
+      else { try { out = tools[name](args); } catch (e) { out = { result: { error: String(e.message || e) }, view: `Tool error (${name})` }; } }
+      trace.push({ tool: name, args, view: out.view, ms: Date.now() - t0 }); onStep(trace.at(-1), trace);
+      messages.push({ role: "tool", tool_call_id: tc.id, content: JSON.stringify(out.result).slice(0, 12000) });
+    }
+  }
+  return { ok: false, final: null, trace, state, usage, calls, finishedBy: "max_steps" };
+}
