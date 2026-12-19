@@ -7,6 +7,7 @@ import * as A from "../engine/assist.js";
 import { askK2, parseWishes, quota } from "../k2.js";
 import { parsePreview, applyParsed, show as showWizard, current as wizardScreen } from "./wizard.js";
 import { proposeEdit, applyEdit, undoEdit } from "./detail.js";
+import { runCheck, checkReport, traceHTML, reportAction, CHECK_EXAMPLES } from "./checker.js";
 
 let S, H;                       // app state; hooks { go, restoreReq, renderPicked, save }
 let mode = "ask", manual = false, busy = false;
@@ -24,7 +25,9 @@ const MODES = {
   ask: { icon: "message-circle-question", label: "Ask", ph: "Ask about your UAE trip…" },
   fill: { icon: "wand-sparkles", label: "Fill my trip", ph: "Describe your trip…" },
   edit: { icon: "pencil-line", label: "Change plan", ph: "What should change?" },
+  check: { icon: "list-checks", label: "Check", ph: "Paste an itinerary…" },
 };
+const PH = "Describe your trip, paste an itinerary to check, or ask a question…";
 const FILL_EXAMPLES = [
   { label: "Honeymoon in January", mode: "fill", text: "Honeymoon, 6 days in late January, flying into Abu Dhabi. We love beaches and good food, no early mornings, mid budget." },
   { label: "Family with two kids", mode: "fill", text: "Family of four with two kids (6 and 9), 5 days in Dubai in February. Theme parks and the beach, nothing too late, no alcohol." },
@@ -34,6 +37,7 @@ const STAGES = {
   ask: ["Looking through Rihla's checked places…", "K2 Horizon is writing an answer…", "Still thinking, nearly there…"],
   fill: ["K2 Horizon is reading your trip…", "Matching it to the planner's questions…", "Still reading, nearly there…"],
   edit: ["K2 Horizon is reading your plan…", "Choosing what to change…", "Still working, nearly there…"],
+  check: ["Reading your itinerary…", "Checking every stop…", "Fixing what does not work…"],
 };
 
 // ------------------------------------------------------------------ setup
@@ -47,8 +51,10 @@ export function setupAssistant(state, hooks) {
       <button type="button" class="x" id="ast-tease-x" aria-label="Dismiss">×</button>
       <button type="button" class="body" id="ast-tease-go"><b>Rihla assistant</b><span id="ast-tease-txt"></span></button>
     </div>
-    <div class="ast-scrim" id="ast-scrim" hidden></div>
-    <section class="ast-panel" id="ast-panel" role="dialog" aria-modal="false" aria-labelledby="ast-title" hidden>
+    <div class="ast-scrim" id="ast-scrim" hidden></div>`);
+  const host = $("#composer-host");
+  (host || document.body).insertAdjacentHTML("beforeend", `
+    <section class="ast-panel${host ? " inline" : ""}" id="ast-panel" aria-labelledby="ast-title" ${host ? "" : "hidden"}>
       <header class="ast-head">
         <span class="ast-ava">${star("")}</span>
         <div class="ast-title"><b id="ast-title">Rihla assistant</b><span>K2 Horizon · checked data</span></div>
@@ -58,10 +64,9 @@ export function setupAssistant(state, hooks) {
       </header>
       <div class="ast-log" id="ast-log" aria-live="polite"></div>
       <div class="ast-chips" id="ast-chips"></div>
-      <div class="ast-modes" id="ast-modes" role="radiogroup" aria-label="What should the assistant do with your message?"></div>
       <form class="ast-form" id="ast-form">
         <label class="sr-only" for="ast-in">Message to the assistant</label>
-        <textarea id="ast-in" rows="1" maxlength="600"></textarea>
+        <textarea id="ast-in" rows="1" maxlength="12000"></textarea>
         <button type="submit" class="ast-send" id="ast-send" aria-label="Send"><i data-lucide="arrow-up"></i></button>
       </form>
       <div class="ast-foot">K2 can be wrong. Hours and prices come from Rihla's checked data; changes need your OK. <a href="privacy.html" target="_blank" rel="noopener">Privacy</a></div>
@@ -74,21 +79,32 @@ export function setupAssistant(state, hooks) {
   $("#ast-tease-go").addEventListener("click", () => open());
   $("#ast-panel").addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); close(); } });
   const input = $("#ast-in");
-  input.addEventListener("input", () => { grow(); if (!manual) setMode(A.route(input.value, { planOpen: !!openPlan() })); });
+  input.placeholder = PH;
+  input.addEventListener("input", () => grow());
   input.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
   $("#ast-form").addEventListener("submit", e => { e.preventDefault(); submit(); });
   $("#ast-log").addEventListener("click", onLogClick);
   window.addEventListener("rihla-k2-quota", renderLeft);
+  window.addEventListener("rihla-open-assistant", e => { open(); const t = $("#ast-in"); if (e.detail?.hint) t.placeholder = e.detail.hint; t.focus(); t.addEventListener("blur", () => (t.placeholder = PH), { once: true }); });
   const lift = () => requestAnimationFrame(placeFab);
   addEventListener("scroll", lift, { passive: true }); addEventListener("resize", lift);
   placeFab();
   scheduleTease();
+  if ($("#ast-panel").classList.contains("inline")) {
+    renderLog(); renderChips(); renderLeft();
+    // the bubble is only a shortcut: hide it while the box itself is on screen
+    new IntersectionObserver(es => document.documentElement.classList.toggle("composer-visible", es.some(e => e.isIntersecting) && !isOpen()), { threshold: 0.25 }).observe($("#composer-host"));
+  }
   icons();
 }
 
-export const isOpen = () => !$("#ast-panel").hidden;
+export const isOpen = () => { const p = $("#ast-panel"); return p.classList.contains("inline") ? p.classList.contains("floating") : !p.hidden; };
+const inView = el => { const r = el.getBoundingClientRect(); return r.top < innerHeight * 0.8 && r.bottom > innerHeight * 0.25; };
+// The bubble: if the conversation is on screen, just focus it; otherwise float the same panel over the page.
 function open() {
   const p = $("#ast-panel");
+  if (p.classList.contains("inline") && !p.classList.contains("floating") && inView(p)) { $("#ast-in").focus(); hideTease(true); return; }
+  if (p.classList.contains("inline")) { p.classList.add("floating"); $("#composer-host")?.classList.add("away"); }
   hideTease(true);
   SS.set("astOpened", true);
   $(".ast-fab .dot").hidden = true;
@@ -97,13 +113,12 @@ function open() {
   $("#ast-fab").setAttribute("aria-label", "Close the Rihla assistant");
   document.documentElement.classList.add("ast-open");
   $("#ast-scrim").hidden = !phone();
-  setMode(A.route($("#ast-in").value, { planOpen: !!openPlan() }), false);
   renderLog(); renderChips(); renderLeft();
   if (matchMedia("(pointer: fine)").matches) $("#ast-in").focus({ preventScroll: true });
 }
 function close() {
   const p = $("#ast-panel");
-  const done = () => { p.hidden = true; p.classList.remove("out"); };
+  const done = () => { if (p.classList.contains("inline")) { p.classList.remove("floating", "in"); $("#composer-host")?.classList.remove("away"); } else p.hidden = true; p.classList.remove("out"); renderLog(); };
   if (reduced()) done(); else { p.classList.add("out"); setTimeout(done, 170); }
   $("#ast-fab").setAttribute("aria-expanded", "false");
   $("#ast-fab").setAttribute("aria-label", "Open the Rihla assistant");
@@ -131,7 +146,7 @@ function scheduleTease() {
 }
 function tryTease() {
   const k2box = $("#wz-k2");
-  const busyElsewhere = document.hidden || isOpen() || (k2box && !k2box.hidden) || !document.documentElement.classList.contains("k2-on");
+  const busyElsewhere = document.hidden || isOpen() || inView($("#ast-panel")) || (k2box && !k2box.hidden) || !document.documentElement.classList.contains("k2-on");
   if (busyElsewhere) { if (++teaseTries < 4) teaseTimer = setTimeout(tryTease, 7000); return; }
   const n = A.nudge({ ...context(), req: S.req });
   $("#ast-tease-txt").textContent = n.tease;
@@ -171,16 +186,9 @@ function context() {
 }
 
 // ------------------------------------------------------------------ modes and chips
-function setMode(m, fromUser = false) {
-  const planOpen = !!openPlan();
-  if (m === "edit" && !planOpen) m = "ask";
-  mode = m; if (fromUser) manual = true;
-  const avail = ["ask", "fill", ...(planOpen ? ["edit"] : [])];
-  $("#ast-modes").innerHTML = `<span class="lbl">I'll</span>` + avail.map(k => `<button type="button" role="radio" class="ast-mode" data-mode="${k}" aria-checked="${k === mode}">
-    <i data-lucide="${MODES[k].icon}"></i>${k === "ask" ? "answer" : k === "fill" ? "fill in your trip" : "change this plan"}</button>`).join("");
-  $$("#ast-modes [data-mode]").forEach(b => b.addEventListener("click", () => { setMode(b.dataset.mode, true); $("#ast-in").focus(); }));
-  $("#ast-in").placeholder = MODES[mode].ph;
-  icons();
+function setMode(m) {
+  if (m === "edit" && !openPlan()) m = "ask";
+  mode = m;
 }
 
 function renderChips() {
@@ -189,17 +197,21 @@ function renderChips() {
   let chips;
   if (busy) chips = [];
   else if (last?.who === "ai" && last.follow?.length && !last.card) chips = last.follow.map(t => (typeof t === "string" ? { label: t, text: t, mode: "ask" } : t));
+  else if (!log.length && (ctx.where === "top" || ctx.where.startsWith("wizard"))) chips = [
+    { label: "Plan: family of four, January", text: FILL_EXAMPLES[1].text.replace("February", "January"), mode: "fill" },
+    { label: "Check an itinerary (example)", text: CHECK_EXAMPLES[1].text, mode: "check" },
+    { label: "Is the Louvre Abu Dhabi open on Mondays?", text: "Is the Louvre Abu Dhabi open on Mondays?", mode: "ask" }];
   else chips = A.nudge({ ...ctx, req: S.req }).chips;
-  chips = chips.filter(c => c.mode !== "edit" || ctx.plan);
+  chips = chips.filter(c => (c.mode !== "edit" || ctx.plan) && c.text);   // the box itself takes a sentence: no "plan from one sentence" chip
   $("#ast-chips").innerHTML = chips.map((c, i) => `<button type="button" class="ast-chip ${c.mode}" data-i="${i}">${c.mode !== "ask" ? `<i data-lucide="${MODES[c.mode].icon}"></i>` : ""}${esc(c.label)}</button>`).join("");
   $("#ast-chips").hidden = !chips.length;
   $$("#ast-chips [data-i]").forEach(b => b.addEventListener("click", () => {
     const c = chips[+b.dataset.i];
-    if (c.text) return send(c.text, c.mode);
+    if (c.text) return send(c.text, c.mode === "edit" || c.mode === "check" || c.mode === "fill" ? c.mode : A.route(c.text, { planOpen: !!openPlan() }));
     // "Plan from one sentence": the assistant asks for the sentence (no K2 call) and offers two examples
     push({ who: "ai", text: "Tell me about your trip in a sentence or two: when, who's coming, what you love and your budget. I'll fill in the planner's questions and show you what I understood before anything changes.",
       follow: FILL_EXAMPLES });
-    renderLog(); renderChips(); setMode("fill");
+    renderLog(); renderChips();
     if (matchMedia("(pointer: fine)").matches) $("#ast-in").focus();
   }));
   icons();
@@ -219,7 +231,7 @@ function renderLeft() {
 function grow() { const t = $("#ast-in"); t.style.height = "auto"; t.style.height = Math.min(120, t.scrollHeight + 2) + "px"; }
 function submit() {
   const t = $("#ast-in").value.trim();
-  if (t) send(t, mode);
+  if (t) send(t, A.route(t, { planOpen: !!openPlan() }));
 }
 function push(m) { log.push(m); if (log.length > 40) { log = log.slice(-40); actions.clear(); } SS.set("chat", log); return log.length - 1; }
 function save() { SS.set("chat", log); }
@@ -230,9 +242,9 @@ function history() {
 
 async function send(text, m) {
   if (busy) return;
-  text = String(text).trim().slice(0, 600);
-  if (!text) return;
   if (m === "edit" && !openPlan()) m = "ask";
+  text = String(text).trim().slice(0, m === "check" ? 12000 : 600);
+  if (!text) return;
   push({ who: "me", text, mode: m });
   $("#ast-in").value = ""; grow(); manual = false;
   busy = true; $("#ast-send").disabled = true;
@@ -240,10 +252,11 @@ async function send(text, m) {
   try {
     if (m === "fill") await doFill(text);
     else if (m === "edit") await doEdit(text);
+    else if (m === "check") await doCheck(text);
     else await doAsk(text);
   } finally {
     busy = false; $("#ast-send").disabled = false;
-    typing(null); renderLog(); renderChips(); setMode("ask");
+    typing(null); renderLog(); renderChips();
   }
 }
 
@@ -325,6 +338,18 @@ async function doEdit(text) {
   }
 }
 
+async function doCheck(text) {
+  typing(null);
+  const i = push({ who: "ai", text: "", check: { trace: [], live: "Reading your itinerary…" } });
+  renderLog();
+  const res = await runCheck(S, text, (trace, live) => {
+    log[i].check = { trace: trace.map(t => ({ ...t })), live };
+    const el = $(`#ast-log [data-i="${i}"] .ck-live`);
+    if (el) { el.innerHTML = traceHTML(trace, live); icons(); scrollLog(); }
+  });
+  log[i].check = res; save();
+}
+
 // ------------------------------------------------------------------ rendering
 function richText(t) {
   const out = []; let list = [];
@@ -342,8 +367,8 @@ function welcome() {
   const n = S.data.pois.filter(p => p.status === "open" || p.status === "seasonal").length;
   return `<div class="ast-welcome">
     <div class="ar" lang="ar" aria-hidden="true">مرحبا</div>
-    <b>Marhaba! I'm Rihla's assistant.</b>
-    <p>I answer from Rihla's checked records on ${n} places: opening hours, prices, dress codes, getting around. I can also fill in the planner from one sentence${openPlan() ? " or change the plan you have open" : ""}.</p>
+    <b>Marhaba! Tell me about your trip.</b>
+    <p>Describe it in a sentence and I'll set up your plans, paste an itinerary from anywhere and I'll check every stop, or ask anything. I work from Rihla's checked records on ${n} places${openPlan() ? ", and I can change the plan you have open" : ""}.</p>
   </div>`;
 }
 
@@ -386,7 +411,18 @@ function renderLog() {
   if (!lg) return;
   const html = [welcome()];
   log.forEach((m, i) => {
-    if (m.who === "me") { html.push(`<div class="ast-msg me">${esc(m.text)}</div>`); return; }
+    if (m.who === "me") {
+      const lines = String(m.text).split(/\n/).filter(x => x.trim());
+      html.push(`<div class="ast-msg me">${m.mode === "check" && lines.length > 4 ? `<span class="ast-paste"><i data-lucide="clipboard-list"></i> Itinerary, ${lines.length} lines</span>${esc(lines.slice(0, 3).join("\n"))}\n…` : esc(m.text)}</div>`);
+      return;
+    }
+    if (m.check) {
+      const done = !m.check.live && m.check.trace?.length && (m.check.itin !== undefined || m.check.trace.some(t => t.err));
+      html.push(`<div class="ast-msg ai ast-check" data-i="${i}">
+        ${done ? `<details class="ck-trace"><summary><i data-lucide="activity"></i> The agent's ${m.check.trace.length} steps</summary>${traceHTML(m.check.trace)}</details>${checkReport(S, m.check)}`
+          : `<div class="ck-live">${traceHTML(m.check.trace || [], m.check.live || "Working…")}</div>`}</div>`);
+      return;
+    }
     html.push(`<div class="ast-msg ai${m.offline ? " offline" : ""}" data-i="${i}">${richText(m.text)}
       ${m.places?.length ? `<div class="ast-places">${m.places.map(placeChip).join("")}</div><div class="ast-pslot"></div>` : ""}
       ${m.card ? cardHTML(m.card, i) : ""}
@@ -394,7 +430,7 @@ function renderLog() {
       ${m.note ? `<div class="ast-note"><i data-lucide="shield-check"></i>${esc(m.note)}</div>` : ""}</div>`);
   });
   lg.innerHTML = html.join("");
-  if (busy) typing(log[log.length - 1]?.mode || "ask");
+  if (busy && !log[log.length - 1]?.check) typing(log[log.length - 1]?.mode || "ask");
   icons();
   scrollLog();
 }
@@ -435,6 +471,7 @@ function onLogClick(e) {
     return;
   }
   if (d.goplan) { if (phone()) close(); H.go(1); return; }
+  if (d.ck) { const i = +b.closest("[data-i]")?.dataset.i; reportAction(d.ck, log[i]?.check, S); return; }
   if (d.suggest !== undefined) {
     const m = log[+d.suggest]; const kind = m.suggest; m.suggest = null; save();
     if (busy) return;

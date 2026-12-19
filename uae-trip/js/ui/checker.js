@@ -1,10 +1,10 @@
-// Rihla — "Check any itinerary": paste a plan from a chatbot, blog or friend; the agent checks every stop and fixes it.
+// Rihla — itinerary check, run from the one Rihla conversation when someone pastes a plan (chatbot, blog, friend).
 // Steps: K2 reads the text into stops (/extract) -> the checker runs here on Rihla's data -> K2 drives the tools
 // (alternatives, travel times, re-checks) through /agent-step -> its fix is re-checked before it is shown.
-import { $, esc, icons, toast } from "../util.js";
+import { esc, toast } from "../util.js";
 import { extractItinerary, agentStep } from "../k2.js";
-import { runAgent, parseExtract, TOOLS } from "../engine/agent.js";
-import { checkItinerary, toMin, hhmm } from "../engine/check.js";
+import { runAgent, parseExtract } from "../engine/agent.js";
+import { checkItinerary, toMin } from "../engine/check.js";
 
 const EXAMPLES = [
   { label: "Dubai in July", text: `Day 1 — Monday 12 July 2027
@@ -30,78 +30,61 @@ const ICON = { extract: "scan-text", check_itinerary: "list-checks", search_plac
 const LABEL = { extract: "Read the itinerary", check_itinerary: "Check against Rihla's data", search_places: "Search places", get_place: "Look up facts", travel_time: "Travel time", find_alternatives: "Find alternatives", plan_trip: "Build plans", recheck: "Re-check the fix", retry: "Retry", finish: "Write the answer" };
 const KIND = { closed_temporarily: "Closed", closed_permanently: "Closed for good", not_open_yet: "Not open yet", out_of_season: "Out of season", closed_day: "Closed that day", outside_hours: "Outside opening hours", transfer: "Not enough time to get there", midday_heat: "Midday heat outdoors", long_day: "Very long day", closed_risk: "May still be closed" };
 
-export function setupChecker(state) {
-  const box = $("#checker");
-  if (!box) return;
-  $("#ck-examples").innerHTML = EXAMPLES.map((e, i) => `<button type="button" class="chip" data-ex="${i}">${esc(e.label)}</button>`).join("");
-  $("#ck-examples").addEventListener("click", e => { const b = e.target.closest("[data-ex]"); if (b) { $("#ck-text").value = EXAMPLES[+b.dataset.ex].text; $("#ck-text").focus(); } });
-  $("#ck-form").addEventListener("submit", e => { e.preventDefault(); run(state); });
-}
+export const CHECK_EXAMPLES = EXAMPLES;
+export const traceHTML = (trace, live) => `<ol class="ck-steps">${trace.map(t => `<li class="${t.err ? "err" : ""}"><i data-lucide="${ICON[t.tool] || "dot"}"></i><b>${esc(LABEL[t.tool] || t.tool)}</b><span>${esc(t.view)}</span><em>${t.s.toFixed(1)} s</em></li>`).join("")}${live ? `<li class="live"><i data-lucide="loader"></i><b>Working</b><span>${esc(live)}</span><em></em></li>` : ""}</ol>`;
 
-let running = false;
-async function run(state) {
-  const text = $("#ck-text").value.trim();
-  if (running) return;
-  if (text.length < 20) { toast("Paste an itinerary with places and, ideally, dates and times."); return; }
-  if (!document.documentElement.classList.contains("k2-on")) { toast("The AI service is not reachable right now; please try again later."); return; }
-  running = true; $("#ck-go").disabled = true;
-  const out = $("#ck-out"); out.hidden = false;
-  out.innerHTML = `<div class="ck-trace card"><h3><i data-lucide="activity"></i> What the agent is doing</h3><ol id="ck-steps"></ol></div><div id="ck-result"></div>`;
-  const steps = $("#ck-steps");
-  const t0 = performance.now();
-  const step = (tool, view, cls = "") => { steps.insertAdjacentHTML("beforeend", `<li class="${cls}"><i data-lucide="${ICON[tool] || "dot"}"></i><b>${esc(LABEL[tool] || tool)}</b><span>${esc(view)}</span><em>${((performance.now() - t0) / 1000).toFixed(1)} s</em></li>`); icons(); };
-  step("extract", "Reading your text with K2…", "live");
+// Runs the whole check. onStep(trace) is called after every step so the caller can redraw.
+export async function runCheck(state, text, onStep = () => {}) {
+  const t0 = performance.now(), trace = [];
+  const add = (tool, view, err = false) => { trace.push({ tool, view, s: (performance.now() - t0) / 1000, err }); onStep(trace, null); };
+  onStep(trace, "Reading your itinerary with K2…");
   let itin = null, res = null;
   try {
     itin = parseExtract((await extractItinerary(text)).lines);
-    steps.lastElementChild.remove();
     const n = itin.days.reduce((s, d) => s + d.stops.length, 0);
     if (!n) throw new Error("no places found in the text");
-    step("extract", `Found ${n} place${n > 1 ? "s" : ""} over ${itin.days.length} day${itin.days.length > 1 ? "s" : ""}`);
+    add("extract", `Found ${n} place${n > 1 ? "s" : ""} over ${itin.days.length} day${itin.days.length > 1 ? "s" : ""}`);
+    onStep(trace, "Checking every stop…");
     const taskId = "ck" + Date.now().toString(36);
     res = await runAgent({ task: "Check this itinerary:\n\n" + text, data: state.data, itinerary: itin, today: new Date().toISOString().slice(0, 10),
-      onStep: s => step(s.tool, s.view),
+      onStep: s => { trace.push({ tool: s.tool, view: s.view, s: (performance.now() - t0) / 1000 }); onStep(trace, s.tool === "finish" ? null : "Thinking about the fix…"); },
       callModel: async (messages, tools, choice) => { const j = await agentStep(taskId, messages, tools, choice); return { message: j.message, usage: j.usage }; } });
   } catch (e) {
-    steps.querySelector(".live")?.remove();
-    step("retry", e.limited ? "Daily AI limit reached for this connection" : `Stopped: ${e.message}`, "err");
+    add("retry", e.limited ? "Daily AI limit reached for this connection" : `Stopped: ${e.message}`, true);
   }
-  render(state, itin, res);
-  running = false; $("#ck-go").disabled = false;
+  onStep(trace, null);
+  return { itin, final: res?.ok ? res.final : null, ok: !!res?.ok, trace };
 }
 
-function render(state, itin, res) {
-  const el = $("#ck-result");
-  if (!itin?.days?.length) { el.innerHTML = `<p class="muted">Rihla could not read places from that text. Try a list with one place per line, with dates and times.</p>`; return; }
-  // the code's own check is the source of truth for problems and coverage, whatever the model wrote
+// The report, rebuilt from what was stored (the checker re-runs here, so problems always come from Rihla's data).
+export function checkReport(state, chk0) {
+  const { itin, final: fin, ok } = chk0;
+  if (!itin?.days?.length) return `<p class="muted">Rihla could not read places from that text. Try a list with one place per line, with dates and times.</p>`;
   const chk = checkItinerary(itin, state.data);
   const hard = chk.issues.filter(i => i.severity === "hard"), soft = chk.issues.filter(i => i.severity === "soft");
   const unmatched = chk.stops.filter(s => !s.id).map(s => s.name);
-  const fin = res?.ok ? res.final : null;
   const fixFor = (i) => (fin?.problems || []).find(p => p.day === i.day && (p.place || "").toLowerCase().includes(String(i.stop || "").toLowerCase().slice(0, 12)))?.fix;
   const issueCard = (i, sev) => `<li class="ck-issue ${sev}"><div class="ck-issue-h"><span class="tag ${sev === "hard" ? "warn" : ""}">${esc(KIND[i.kind] || i.kind)}</span> <b>Day ${i.day}</b> · ${esc(i.stop || "")}</div>
       <p>${esc(i.text)}</p>${fixFor(i) ? `<p class="ck-fix"><i data-lucide="wand-2"></i> ${esc(fixFor(i))}</p>` : ""}
       ${i.evidence ? `<p class="small muted">Rihla data checked ${esc(i.evidence.last_checked)}${i.evidence.source ? ` · <a href="${esc(i.evidence.source)}" target="_blank" rel="noopener">source</a>` : ""}${i.evidence.confidence === "low" ? " · low confidence" : ""}${i.match === "weak" ? " · place guessed from the description" : ""}</p>` : ""}</li>`;
   const fixed = fin?.fixed_itinerary?.days?.length ? fin.fixed_itinerary : null;
   const fixChk = fixed ? checkItinerary(fixed, state.data) : null;
-  el.innerHTML = `
-    <div class="ck-sum card">
-      <div class="ck-stats"><div><b>${chk.summary.checked}</b><span>of ${chk.summary.visits} stops checked</span></div><div class="${hard.length ? "bad" : "good"}"><b>${hard.length}</b><span>problem${hard.length === 1 ? "" : "s"}</span></div><div><b>${soft.length}</b><span>warning${soft.length === 1 ? "" : "s"}</span></div></div>
-      ${fin?.summary ? `<p>${esc(clip(fin.summary))}</p>` : res && !res.ok ? `<p class="muted">The agent did not finish its fix; the check below comes straight from Rihla's data.</p>` : ""}
-    </div>
-    ${hard.length ? `<h3>Problems</h3><ul class="ck-issues">${hard.map(i => issueCard(i, "hard")).join("")}</ul>` : `<p class="ck-ok"><i data-lucide="check-circle-2"></i> No problems found in the stops Rihla could check.</p>`}
+  return `
+    <div class="ck-stats"><div><b>${chk.summary.checked}</b><span>of ${chk.summary.visits} stops checked</span></div><div class="${hard.length ? "bad" : "good"}"><b>${hard.length}</b><span>problem${hard.length === 1 ? "" : "s"}</span></div><div><b>${soft.length}</b><span>warning${soft.length === 1 ? "" : "s"}</span></div></div>
+    ${fin?.summary ? `<p>${esc(clip(fin.summary))}</p>` : !ok ? `<p class="muted small">The agent did not finish a fix; the check below comes straight from Rihla's data.</p>` : ""}
+    ${hard.length ? `<ul class="ck-issues">${hard.map(i => issueCard(i, "hard")).join("")}</ul>` : `<p class="ck-ok"><i data-lucide="check-circle-2"></i> No problems in the stops Rihla could check.</p>`}
     ${soft.length ? `<details class="ck-soft"><summary>${soft.length} warning${soft.length === 1 ? "" : "s"}</summary><ul class="ck-issues">${soft.map(i => issueCard(i, "soft")).join("")}</ul></details>` : ""}
     ${unmatched.length ? `<p class="small muted">Not in Rihla's data, so not checked: ${unmatched.map(esc).join(" · ")}</p>` : ""}
-    ${fixed ? `<div class="ck-fixed card"><h3><i data-lucide="shield-check"></i> Corrected itinerary <span class="tag ${fixChk.summary.hard ? "warn" : "ok"}">re-checked: ${fixChk.summary.hard ? fixChk.summary.hard + " problem" + (fixChk.summary.hard > 1 ? "s" : "") : "no problems"}</span></h3>
+    ${fixed ? `<div class="ck-fixed"><h4><i data-lucide="shield-check"></i> Corrected itinerary <span class="tag ${fixChk.summary.hard ? "warn" : "ok"}">re-checked: ${fixChk.summary.hard ? fixChk.summary.hard + " problem" + (fixChk.summary.hard > 1 ? "s" : "") : "no problems"}</span></h4>
       ${fixed.days.map(d => `<div class="ck-day"><b>${esc(d.date)}</b><ul>${d.stops.map(s => `<li><span>${esc([s.start, s.end].filter(Boolean).join("–"))}</span> ${esc(s.place)}</li>`).join("")}</ul></div>`).join("")}
-      <div class="ck-act"><button class="btn btn-ghost btn-sm" id="ck-ics"><i data-lucide="calendar-plus"></i> Add to calendar</button><button class="btn btn-ghost btn-sm" id="ck-copy"><i data-lucide="copy"></i> Copy</button></div>
-      <p class="small muted">Nothing is booked. Check venue pages before you go; Rihla's data was checked on the dates shown.</p></div>` : ""}`;
-  icons();
-  if (fixed) {
-    $("#ck-ics").addEventListener("click", () => downloadIcs(fixed, state.data));
-    $("#ck-copy").addEventListener("click", () => navigator.clipboard?.writeText(fixed.days.map(d => d.date + "\n" + d.stops.map(s => `${[s.start, s.end].filter(Boolean).join("-")} ${s.place}`).join("\n")).join("\n\n")).then(() => toast("Copied.")));
-  }
-  el.scrollIntoView({ behavior: "smooth", block: "start" });
+      <div class="ck-act"><button type="button" class="btn btn-ghost btn-sm" data-ck="ics"><i data-lucide="calendar-plus"></i> Add to calendar</button><button type="button" class="btn btn-ghost btn-sm" data-ck="copy"><i data-lucide="copy"></i> Copy</button></div>
+      <p class="small muted">Nothing is booked. Rihla's data was checked on the dates shown.</p></div>` : ""}`;
+}
+export function reportAction(kind, chk0, state) {
+  const fixed = chk0?.final?.fixed_itinerary;
+  if (!fixed?.days?.length) return;
+  if (kind === "ics") downloadIcs(fixed, state.data);
+  if (kind === "copy") navigator.clipboard?.writeText(fixed.days.map(d => d.date + "\n" + d.stops.map(s => `${[s.start, s.end].filter(Boolean).join("-")} ${s.place}`).join("\n")).join("\n\n")).then(() => toast("Copied."));
 }
 
 // keep the model's summary short: first three sentences, no bullet lists

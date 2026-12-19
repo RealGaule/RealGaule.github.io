@@ -68,9 +68,8 @@ export function openDetail(state, plan, { keepTab = false, quiet = false } = {})
         </div>
         <div class="card panel chat-card no-print">
           <h3 style="display:flex;gap:8px;align-items:center"><i data-lucide="wand-sparkles" style="width:18px"></i> Change this plan</h3>
-          <div class="chat"><div class="msgs" id="chat-msgs" aria-live="polite"><div class="msg ai">Ask for a change in your own words, e.g. <i>"make day 2 lighter"</i>, <i>"swap the waterpark for something cultural"</i>, <i>"add Jebel Jais"</i>.</div></div>
-            <div class="row"><label class="sr-only" for="chat-in">Change request</label><input type="text" id="chat-in" maxlength="600" placeholder="Your change…"><button class="btn btn-indigo btn-sm" id="chat-send" aria-label="Send"><i data-lucide="send"></i></button></div>
-            <div class="small muted">K2 Horizon turns your words into edits; the planner re-checks hours and routes.</div></div>
+          <p class="small muted" style="margin:4px 0 10px">Tell Rihla in your own words, e.g. <i>"make day 2 lighter"</i> or <i>"add Jebel Jais"</i>. Every change is re-checked and can be undone.</p>
+          <button type="button" class="btn btn-indigo btn-sm" id="ask-change"><i data-lucide="message-square"></i> Ask Rihla to change it</button>
         </div>
       </aside>
     </div>`;
@@ -80,8 +79,7 @@ export function openDetail(state, plan, { keepTab = false, quiet = false } = {})
   $("#print-btn").addEventListener("click", () => { $$("[data-tabpanel]").forEach(p => (p.hidden = false)); setTimeout(() => { window.print(); showTab(tab, plan, state); }, 50); });
   $("#ics-btn").addEventListener("click", () => downloadICS(plan, state));
   $("#undo-edits")?.addEventListener("click", () => { delete state.edits[plan.key]; rebuild(state, plan); });
-  $("#chat-send").addEventListener("click", () => chatEdit(state, plan));
-  $("#chat-in").addEventListener("keydown", e => { if (e.key === "Enter") chatEdit(state, plan); });
+  $("#ask-change").addEventListener("click", () => window.dispatchEvent(new CustomEvent("rihla-open-assistant", { detail: { hint: "What should change in this plan?" } })));
   bindStopTools(state, plan);
   if (tab === "map") initMap(plan, state);
   if (!quiet) $("#detail").scrollIntoView({ behavior: keepTab ? "auto" : "smooth", block: "start" });
@@ -446,27 +444,6 @@ export function undoEdit(state, planKey, before) {
   return plan ? rebuild(state, plan, undefined, { reopen: !$("#detail").hidden, quiet: true }) : null;
 }
 
-async function chatEdit(state, plan) {
-  const input = $("#chat-in"), text = input.value.trim();
-  if (!text) return;
-  const msgs = $("#chat-msgs");
-  msgs.insertAdjacentHTML("beforeend", `<div class="msg me">${esc(text)}</div><div class="msg ai" id="chat-wait"><span class="spinner"></span> Thinking…</div>`);
-  msgs.scrollTop = msgs.scrollHeight;
-  input.value = ""; $("#chat-send").disabled = true;
-  try {
-    const r = await proposeEdit(state, plan, text);
-    $("#chat-wait")?.remove();
-    if (!r.ops.length) { msgs.insertAdjacentHTML("beforeend", `<div class="msg ai">${esc(r.reply || "I couldn't turn that into a change. Try naming a day or a place.")}</div>`); return; }
-    const { np } = applyEdit(state, plan, r.ops);
-    const n = r.ops.length;
-    const m2 = $("#chat-msgs");
-    if (m2) { m2.insertAdjacentHTML("beforeend", `<div class="msg me">${esc(text)}</div><div class="msg ai">${esc(r.reply || "Done.")} <span class="muted small">(${n} change${n > 1 ? "s" : ""}, re-checked)</span></div>`); m2.scrollTop = m2.scrollHeight; }
-    if (np?.missedForced?.length) toast("Some requested places did not fit; see Good to know.");
-  } catch (err) {
-    $("#chat-wait")?.remove();
-    msgs.insertAdjacentHTML("beforeend", `<div class="msg ai">K2 is not available right now (${esc(err.message)}). You can still use Swap, Move and Remove on each stop.</div>`);
-  } finally { const b = $("#chat-send"); if (b) b.disabled = false; }
-}
 
 // ------------------------------------------------------------------ narration
 async function loadNarration(state, plan) {

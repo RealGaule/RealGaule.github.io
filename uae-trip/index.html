@@ -26,10 +26,10 @@
       <span class="name">Rihla</span><span class="arabic" lang="ar">رحلة</span>
     </a>
     <nav class="nav" aria-label="Main">
-      <a href="#planner" class="hide-sm">Plan a trip</a>
-      <a href="#checker" class="hide-sm">Check a plan</a>
-      <a href="#explore" class="hide-sm">Explore</a>
-      <a href="#gallery" class="hide-sm">3D gallery</a>
+      <a href="#top" class="hide-sm nav-plan">Plan</a>
+      <span class="nav-sep hide-sm" aria-hidden="true"></span>
+      <a href="#explore" class="hide-sm">Places</a>
+      <a href="#gallery" class="hide-sm">3D</a>
       <a href="#globe" class="hide-sm">Flights</a>
       <a href="#transit" class="hide-sm">Transport</a>
       <a href="#how" class="hide-sm">How it works</a>
@@ -61,12 +61,9 @@
     <div>
       <div class="eyebrow"><i data-lucide="sparkles" style="width:15px;height:15px"></i> Seven emirates · one journey</div>
       <h1>Plan your <em>rihla</em> across the UAE</h1>
-      <p class="lead">Tell us when you travel, who's coming and what matters to you. Rihla builds several genuinely different itineraries — with opening hours, routes, hotels and costs worked out — and scores each one on the things you care about.</p>
-      <div class="chips" id="hero-presets" aria-label="Quick start"></div>
-      <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
-        <a class="btn btn-gold" href="#planner"><i data-lucide="compass"></i> Start planning</a>
-        <a class="btn btn-ghost" href="#checker"><i data-lucide="list-checks"></i> Check an itinerary</a>
-      </div>
+      <p class="lead">Tell Rihla about your trip, paste an itinerary you already have, or just ask. It checks every stop against data verified this month: opening days and hours, closures, seasons, travel times and the midday heat.</p>
+      <div class="composer-host" id="composer-host"><p class="composer-away"><i data-lucide="message-square"></i> Your conversation is open in the corner panel.</p></div>
+      <p class="composer-alt small">Prefer a few quick questions? <a href="#planner" id="go-steps">Plan step by step</a> · Just browsing? <a href="#explore">See the guide</a></p>
       <div class="hero-stats" id="hero-stats"></div>
     </div>
     <div class="hero-art">
@@ -110,22 +107,6 @@
   </div>
 </section>
 
-<section class="checker" id="checker">
-  <div class="wrap">
-    <div class="divider"><i data-lucide="list-checks"></i></div>
-    <h2>Check any itinerary</h2>
-    <p class="muted" style="max-width:52em">Got a plan from a chatbot, a blog or a friend? Paste it. Rihla's agent reads every stop, checks it against data verified this month (closures, seasons, opening days and hours, travel times, midday heat) and fixes what does not work. Every fix is checked again before you see it.</p>
-    <form class="ck-form card" id="ck-form">
-      <label for="ck-text" class="sr-only">Your itinerary</label>
-      <textarea id="ck-text" rows="8" maxlength="12000" placeholder="Paste an itinerary with dates, times and places, e.g.&#10;Monday 18 January 2027&#10;10:00–12:30 Louvre Abu Dhabi&#10;13:30–15:00 Sheikh Zayed Grand Mosque"></textarea>
-      <div class="ck-row"><span class="small muted">Examples:</span><span class="chips" id="ck-examples"></span><span class="ck-sp"></span>
-        <button class="btn btn-gold" id="ck-go" type="submit"><i data-lucide="shield-check"></i> Check it</button></div>
-      <p class="small muted ck-note">Uses K2 (UAE-built AI) to read your text; your words are not stored (<a href="privacy.html">privacy</a>). Places Rihla has no data for are listed, not guessed.</p>
-    </form>
-    <div id="ck-out" hidden></div>
-  </div>
-</section>
-
 <section class="planner" id="planner">
   <div class="wrap">
     <div class="steps" role="tablist" aria-label="Planner steps">
@@ -142,7 +123,7 @@
         <section class="wz-screen" data-screen="intro">
           <div class="wz-eyebrow"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 4l7.4 10.6L52 12l-2.6 12.6L60 32l-10.6 7.4L52 52l-12.6-2.6L32 60l-7.4-10.6L12 52l2.6-12.6L4 32l10.6-7.4L12 12l12.6 2.6z"/></svg> Plan your trip</div>
           <h2 tabindex="-1">Let's plan your <em>rihla</em></h2>
-          <p class="wz-lead">Six quick questions, about a minute. Tap, don't type. Or tell us in a sentence and K2 Horizon fills in the answers.</p>
+          <p class="wz-lead">Six quick questions, about a minute. Tap, don't type. Prefer to write it? Use the box at the top of the page.</p>
           <div class="wz-resume" id="wz-resume" hidden>
             <div><b>Welcome back.</b> <span id="wz-resume-txt" class="muted"></span></div>
             <div class="wz-resume-act"><button class="btn btn-gold btn-sm" id="wz-resume-go">Review my trip <i data-lucide="arrow-right"></i></button>
@@ -153,17 +134,6 @@
               <span class="ic"><i data-lucide="compass"></i></span>
               <span class="tx"><b>Answer six quick questions</b><span>When, who, what you love, your style, budget and must-sees.</span></span>
               <span class="go"><i data-lucide="arrow-right"></i></span></button>
-            <button type="button" class="wz-path indigo" id="wz-go-k2" aria-expanded="false" aria-controls="wz-k2">
-              <span class="ic"><i data-lucide="wand-sparkles"></i></span>
-              <span class="tx"><b>Describe it in your own words</b><span>K2 Horizon reads it and skips the questions it can answer.</span></span>
-              <span class="go"><i data-lucide="sparkles"></i></span></button>
-          </div>
-          <div class="wz-k2" id="wz-k2" hidden>
-            <label class="wz-k" for="ai-text">Your trip, in a sentence or two</label>
-            <textarea id="ai-text" maxlength="1500" placeholder="e.g. Honeymoon, 6 days in late January, flying into Abu Dhabi. We love beaches and good food, no early mornings, one desert evening, mid budget."></textarea>
-            <div class="wz-k2-row"><div class="wz-chips" id="wz-examples" aria-label="Examples"></div>
-              <button class="btn btn-indigo" id="ai-parse"><i data-lucide="sparkles"></i> Understand</button></div>
-            <div class="ai-result" id="ai-result" aria-live="polite"></div>
           </div>
           <div class="wz-presets"><span class="wz-k">Or start from a classic trip</span><div class="wz-chips" id="wz-presets"></div></div>
         </section>
@@ -279,6 +249,9 @@
     <div id="detail" hidden></div>
   </div>
 </section>
+
+<div class="guide-head" id="guide"><div class="wrap"><div class="divider"><i data-lucide="book-open"></i></div>
+  <h2>The guide</h2><p class="muted">Places, 3D views, flights and public transport: everything Rihla knows, to browse. To plan or ask, use the box at the top, or the <span class="ast-inline-star" aria-hidden="true">✦</span> button on any page.</p></div></div>
 
 <section class="explore" id="explore">
   <div class="wrap">

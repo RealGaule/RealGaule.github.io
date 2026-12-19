@@ -37,10 +37,20 @@ export function tripSigns(text) {
   return TRIP_SIGNS.filter(re => re.test(t)).length;
 }
 
-// ctx: { planOpen: bool }. Returns "ask" | "fill" | "edit".
+// A pasted itinerary: several lines, several clock times, or day headings.
+export function looksLikeItinerary(text) {
+  const s = String(text || "");
+  const lines = s.split(/\n/).filter(l => l.trim()).length;
+  const times = (s.match(/\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s?(am|pm)\b/gi) || []).length;
+  const days = (s.match(/\b(day\s*\d+|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/gi) || []).length;
+  return (lines >= 3 && times >= 3) || (times >= 4) || (lines >= 4 && days >= 2);
+}
+
+// ctx: { planOpen: bool }. Returns "ask" | "fill" | "edit" | "check".
 export function route(text, ctx = {}) {
   const t = String(text || "").trim().toLowerCase();
   if (!t) return "ask";
+  if (looksLikeItinerary(text)) return "check";
   const question = /\?\s*$/.test(t) || Q_START.test(t);
   const command = COMMAND.test(t);
   if (ctx.planOpen && EDIT_VERB.test(t) && (command || !question) && (EDIT_TARGET.test(t) || command)) return "edit";

@@ -11,7 +11,6 @@ import { setupExplore } from "./ui/explore.js";
 import { setupGallery } from "./ui/gallery.js";
 import { setupGlobe, countVisit } from "./ui/globe.js";
 import { setupVisitMap } from "./ui/visitmap.js";
-import { setupChecker } from "./ui/checker.js";
 import { setupTransit } from "./ui/transit.js";
 import { setupAssistant } from "./ui/assistant.js";
 
@@ -68,7 +67,6 @@ async function boot() {
   setupGallery(state);
   setupGlobe();
   setupVisitMap();
-  setupChecker(state);
   setupTransit(state);
   countVisit();
   k2Online().then(ok => { state.k2 = ok; document.documentElement.classList.toggle("k2-on", ok); document.documentElement.classList.toggle("k2-off", !ok); });
@@ -93,8 +91,6 @@ function heroStats() {
   const em = new Set(d.pois.map(p => p.emirate));
   $("#hero-stats").innerHTML = `<div><b>${d.pois.filter(p => p.status === "open" || p.status === "seasonal").length}</b>places checked</div>
     <div><b>${em.size}</b>emirates</div><div><b>${DIMENSIONS.length}</b>dimensions</div><div><b>${d.stays.length}</b>areas to stay</div>`;
-  $("#hero-presets").innerHTML = Object.entries(PRESETS).slice(0, 5).map(([k, p]) => `<button class="chip" data-hero-preset="${k}">${esc(p.label)}</button>`).join("");
-  $$("[data-hero-preset]").forEach(b => b.addEventListener("click", () => { go(1, false); startPreset(b.dataset.heroPreset); }));
 }
 
 // ------------------------------------------------------------------ steps

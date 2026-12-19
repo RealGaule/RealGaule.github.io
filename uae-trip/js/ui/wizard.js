@@ -29,11 +29,6 @@ const TIERS = [
   { v: "upscale", ex: "Smart hotels, fine dining now and then" },
   { v: "luxury", ex: "Iconic resorts and private tours" },
 ];
-const EXAMPLES = [
-  "Honeymoon, 6 days in late January, flying into Abu Dhabi. We love beaches and good food, no early mornings, one desert evening, mid budget.",
-  "Family of four with two kids (6 and 9), 5 days in Dubai over the February half-term. Theme parks and the beach, nothing too late, no alcohol.",
-  "Solo, 4 days in March, into the culture and food. Old souks, museums, the Grand Mosque. On a budget, happy with the metro.",
-];
 
 // ------------------------------------------------------------------ setup
 export function setupWizard(state, hooks) {
@@ -109,14 +104,7 @@ function renderNav() {
 // ------------------------------------------------------------------ intro
 function wireIntro() {
   $("#wz-go-q").addEventListener("click", () => show("when"));
-  $("#wz-go-k2").addEventListener("click", () => {
-    const box = $("#wz-k2"); box.hidden = false;
-    $("#wz-go-k2").setAttribute("aria-expanded", "true");
-    $("#ai-text").focus();
-  });
-  $("#wz-examples").innerHTML = EXAMPLES.map((t, i) => `<button type="button" class="wz-chip" data-ex="${i}">${["Honeymoon", "Family of four", "Solo, culture & food"][i]}</button>`).join("");
-  $$("#wz-examples [data-ex]").forEach(b => b.addEventListener("click", () => { $("#ai-text").value = EXAMPLES[+b.dataset.ex]; $("#ai-text").focus(); }));
-  $("#ai-parse").addEventListener("click", aiParse);
+  // writing the trip in words happens in the one Rihla box at the top (assistant.js)
   $("#wz-presets").innerHTML = Object.entries(PRESETS).map(([k, p]) => `<button type="button" class="wz-chip" data-wz-preset="${k}">${esc(p.label)}</button>`).join("");
   $$("[data-wz-preset]").forEach(b => b.addEventListener("click", () => startPreset(b.dataset.wzPreset)));
   $("#wz-resume-go").addEventListener("click", () => show("review"));
@@ -144,34 +132,6 @@ function renderIntro() {
   }
 }
 
-async function aiParse() {
-  const text = $("#ai-text").value.trim();
-  const out = $("#ai-result");
-  if (!text) { out.textContent = "Write a sentence or two first, or tap an example."; return; }
-  const btn = $("#ai-parse");
-  btn.disabled = true; btn.innerHTML = `<span class="spinner"></span> Reading…`;
-  out.innerHTML = `<div class="wz-k2-wait"><span class="wz-dots"><i></i><i></i><i></i></span> K2 Horizon is reading your trip (usually a few seconds)…</div>`;
-  try {
-    const r = await parseWishes(text);
-    const changes = k2Changes(r);
-    const steps = W.stepsFromParse(r);
-    out.innerHTML = `<div class="wz-k2-sum">${esc(r.summary || "Here is what K2 understood:")}</div>
-      <div class="diff">${changes.map(c => `<span>${esc(c.text)}</span>`).join("") || "<span>Nothing to fill in — try adding dates, who's coming or what you love.</span>"}</div>
-      ${changes.length ? `<div class="wz-k2-act"><button class="btn btn-gold" id="ai-apply">Looks right, continue <i data-lucide="arrow-right"></i></button>
-        <span class="muted small">${steps.length >= 6 ? "K2 answered all six questions; you'll see them together to check." : `K2 answered ${steps.length} of 6 questions; the rest take a few taps.`}</span></div>` : ""}`;
-    icons();
-    $("#ai-apply")?.addEventListener("click", () => {
-      const to = applyParsed(changes, steps);
-      show(to);
-      toast(to === "review" ? "K2 filled in everything. Check it and build." : `K2 filled in ${steps.length} of 6. A few quick questions left.`, 3600);
-    });
-  } catch (e) {
-    out.innerHTML = `<span style="color:var(--bad)">K2 could not answer (${esc(e.message)}).</span> <span class="muted">The questions work the same without it.</span> <button class="btn btn-ghost btn-sm" id="ai-fallback">Answer the questions</button>`;
-    $("#ai-fallback")?.addEventListener("click", () => show("when"));
-  } finally {
-    btn.disabled = false; btn.innerHTML = `<i data-lucide="sparkles"></i> Understand`; icons();
-  }
-}
 
 // K2's reading of a trip description, as a list of changes (shared with the assistant)
 export const parsePreview = r => ({ changes: k2Changes(r), steps: W.stepsFromParse(r) });
