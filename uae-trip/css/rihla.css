@@ -1133,3 +1133,17 @@ html.k2-on .ast-fab { display: grid; }
   .ast-typing .spin { animation: none; }
 }
 @media print { .ast-fab, .ast-tease, .ast-panel, .ast-scrim { display: none !important; } }
+
+/* ---- footer visitor map (2D) */
+.vmap-row { margin-bottom: 26px; }
+.vmap { --vmap-land: #bea271; --vmap-dot: #d9480f; max-width: 760px; }
+html[data-theme="dark"] .vmap { --vmap-land: #5b5440; --vmap-dot: #ff7a45; }
+@media (prefers-color-scheme: dark) { html:not([data-theme="light"]) .vmap { --vmap-land: #5b5440; --vmap-dot: #ff7a45; } }
+.vmap-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.vmap-head h4 { margin: 0 0 8px; }
+.vmap-canvas { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 10px; background: color-mix(in srgb, var(--bg-2) 55%, transparent); }
+.vmap-canvas canvas { display: block; width: 100%; cursor: default; }
+.vmap-tip { position: absolute; pointer-events: none; background: var(--ink, #1d2550); color: #fff; font-size: .75rem; padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
+.vmap-cap { margin: 8px 0 2px; color: var(--ink-2); }
+.vmap-top { margin-left: 12px; color: var(--muted); }
+@media print { .vmap-row { display: none; } }
