@@ -13,6 +13,7 @@ import { setupGlobe, countVisit } from "./ui/globe.js";
 import { setupVisitMap } from "./ui/visitmap.js";
 import { setupTransit } from "./ui/transit.js";
 import { setupAssistant } from "./ui/assistant.js";
+import { setupPartner } from "./ui/partner.js";
 
 const today = new Date();
 const iso = d => d.toISOString().slice(0, 10);
@@ -52,6 +53,7 @@ async function boot() {
   $("#built-on").textContent = `Data compiled ${state.data.built}`;
   heroStats();
   fromHash();
+  state.partner = setupPartner(state, save);
   setupFineTune();
   setupWizard(state, {
     save, renderDims, renderPicked, applyPreset,

@@ -184,6 +184,14 @@ function monthsAsked(text, req) {
 }
 
 // ctx: { req, plan (open plan or null), plans }
+// the question names this place: its short name, or one of its reviewed aliases ("Jebel Jais Zipline" → Jais Flight), as a whole phrase
+const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function namedIn(p, t) {
+  const names = (p._names ||= [shortName(p.name), ...(p.aliases || [])].map(n => String(n).toLowerCase()).filter(n => n.length >= 5)
+    .map(n => new RegExp(`(^|[^a-z0-9])${esc(n)}($|[^a-z0-9])`)));
+  return names.some(re => re.test(t));
+}
+
 export function retrieve(text, data, ctx = {}) {
   const t = String(text || "").toLowerCase();
   const q = tokens(text, { expand: true });
@@ -206,8 +214,7 @@ export function retrieve(text, data, ctx = {}) {
   const base = bm25(P, q);
   let scored = P.docs.map((d, i) => {
     const p = d.p;
-    const named = shortName(p.name).toLowerCase();
-    const exact = named.length >= 5 && t.includes(named);
+    const exact = namedIn(p, t);
     let x = maxName >= 3 ? nameScore[i] + 0.3 * base[i] : base[i];
     if (exact) x += 12;
     if (x <= 0) return { p, x: 0 };
@@ -219,7 +226,7 @@ export function retrieve(text, data, ctx = {}) {
     if (!(p.status === "open" || p.status === "seasonal") && !exact) x *= 0.3;
     return { p, x, n: nameScore[i] };
   }).filter(r => r.x > 0);
-  const exactIds = new Set(P.docs.filter(d => { const n = shortName(d.p.name).toLowerCase(); return n.length >= 5 && t.includes(n); }).map(d => d.p.id));
+  const exactIds = new Set(P.docs.filter(d => namedIn(d.p, t)).map(d => d.p.id));
   if (exactIds.size) scored = scored.filter(r => exactIds.has(r.p.id) || r.n >= 0.95 * maxName);
   else if (maxName >= 3) scored = scored.filter(r => r.n >= 0.6 * maxName);
   else if ((topical && !hasCat) || planDays) scored = [];
@@ -386,12 +393,18 @@ const moneyNums = s => [...String(s).matchAll(MONEY_RE)].map(m => +(m[1] ?? m[2]
 const allNums = s => new Set([...String(s).matchAll(/\d[\d,]*(?:\.\d+)?/g)].map(m => +m[0].replace(/,/g, "")));
 
 // Keep only sentences whose clock times and AED amounts appear in the source text (facts + trip context).
+// web addresses: "https://…", "www.…" or "name.tld" (any letter TLD, so "cheap-tix.example" counts too)
+// Official UAE government addresses (u.ae, *.gov.ae) are always allowed: nobody outside government can register them.
+export const DOMAIN = /\b(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,12}\b/gi;
+export const domainsIn = s => (String(s).match(DOMAIN) || []).map(d => d.toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, ""))
+  .filter(d => d !== "u.ae" && !d.endsWith(".gov.ae"));
+
 export function ground(reply, source) {
-  const src = String(source);
+  const src = String(source), low = src.toLowerCase();
   const okTimes = new Set(times(src)), okNums = allNums(src);
   const dropped = [];
   const keepSentence = s => {
-    const bad = times(s).some(x => !okTimes.has(x)) || moneyNums(s).some(x => !okNums.has(x));
+    const bad = times(s).some(x => !okTimes.has(x)) || moneyNums(s).some(x => !okNums.has(x)) || domainsIn(s).some(d => !low.includes(d));
     if (bad) dropped.push(s.trim());
     return !bad;
   };

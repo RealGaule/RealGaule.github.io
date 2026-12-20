@@ -66,7 +66,7 @@ export const DIMENSIONS = [
   { id: "alcohol", group: "customs", label: "Evenings with a drink", icon: "glass", kind: "metric",
     blurb: "Some evenings at places that serve alcohol. Set to Avoid for alcohol-free trips." },
   { id: "local_life", group: "customs", label: "Local life", icon: "tea", kind: "metric",
-    blurb: "Emirati food, markets and neighbourhoods where residents go." },
+    blurb: "Emirati food, markets and neighborhoods where residents go." },
 ];
 
 export const DIM_BY_ID = Object.fromEntries(DIMENSIONS.map(d => [d.id, d]));
@@ -76,7 +76,7 @@ export const GROUPS = [
   { id: "pace", label: "Pace" },
   { id: "cost", label: "Money" },
   { id: "geography", label: "Where" },
-  { id: "who", label: "Who's travelling" },
+  { id: "who", label: "Who's traveling" },
   { id: "customs", label: "Climate & customs" },
 ];
 

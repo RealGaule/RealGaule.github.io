@@ -358,8 +358,10 @@ const CITY_ZONES = {
   fujairah: ["fuj-coast"], shjeast: ["shj-east"], hatta: ["dxb-hatta"], desert: ["dxb-desert"], ajman: ["ajm-city"],
 };
 
-function skeletonTemplates(N, pr) {
+function skeletonTemplates(N, pr, req = {}) {
   const T = [];
+  // a hotel's guest (white-label link): every night at that hotel's area; day trips still go further out
+  if (req.stayZone) return [{ key: "hotel", name: req.stayName ? `From ${req.stayName}` : "From your hotel", parts: [["hotel", N]] }];
   const imp = k => pr[k] === "must" || pr[k] === "important";
   T.push({ key: "dubai", name: "Based in Dubai", parts: [["dubai", N]] });
   T.push({ key: "abudhabi", name: "Based in Abu Dhabi", parts: [["abudhabi", N]] });
@@ -421,7 +423,7 @@ function buildPlanOnce(data, req, ctx, geo, tmpl, variant, pool, extraForced = [
   // resolve zones and nights
   const segs = [];
   for (const [city, n] of tmpl.parts) {
-    const zone = chooseZone(geo, data, CITY_ZONES[city], pool, util, req);
+    const zone = city === "hotel" ? (data.stays.some(x => x.zone === req.stayZone) ? req.stayZone : null) : chooseZone(geo, data, CITY_ZONES[city], pool, util, req);
     if (!zone) return null;
     segs.push({ city, zone, nights: n });
   }
@@ -461,7 +463,8 @@ function buildPlanOnce(data, req, ctx, geo, tmpl, variant, pool, extraForced = [
     days.push({ ...day, zone: seg.zone, kind, ...res, transfer, depTransfer });
   }
   const missedForced = [...forced].filter(id => !used.has(id) && !extraForced.includes(id));
-  const plan = { key: `${tmpl.key}:${variant.key}`, template: tmpl.key, name: tmpl.name, variant: variant.key, segments: ordered, days, missedForced };
+  const hotel = tmpl.key === "hotel" ? tmpl.name.replace(/^From /, "") : null;   // two plans from one hotel: name them apart
+  const plan = { key: `${tmpl.key}:${variant.key}`, template: tmpl.key, name: hotel ? `${variant.key === "deeper" ? "Beyond the classics" : "The classics"} from ${hotel}` : tmpl.name, hotel, variant: variant.key, segments: ordered, days, missedForced };
   attachMeals(plan, data, req, geo);
   plan.cost = costPlan(plan, data, req, geo);
   plan.issues = issuesFor(plan, data, req, ctx);
@@ -615,7 +618,7 @@ export function planOne(data, req, key) {
   const [tk, vk] = key.split(":");
   const ctx = makeContext(data, req);
   const pool = data.pois.filter(p => eligible(p, req, ctx) || req.pins?.[p.id] !== undefined);
-  const t = skeletonTemplates(Math.max(1, req.days - 1), prefsOf(req)).find(x => x.key === tk);
+  const t = skeletonTemplates(Math.max(1, req.days - 1), prefsOf(req), req).find(x => x.key === tk);
   if (!t) return null;
   const p = buildPlan(data, req, ctx, data.geo, t, VARIANTS[vk] || VARIANTS.classic, pool);
   if (p) p.rank = 1;
@@ -630,7 +633,7 @@ export function plan(data, req, { k = 4 } = {}) {
   const N = Math.max(1, req.days - 1);
   const variants = Object.values(VARIANTS);
   const all = [], rejected = [];
-  for (const t of skeletonTemplates(N, pr)) for (const v of variants) {
+  for (const t of skeletonTemplates(N, pr, req)) for (const v of variants) {
     const p = buildPlan(data, req, ctx, geo, t, v, pool);
     if (!p) continue;
     (p.scores.rejected ? rejected : all).push(p);

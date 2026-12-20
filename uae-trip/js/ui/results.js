@@ -59,7 +59,7 @@ export function whyText(p, data, prefs) {
   const parts = [];
   if (cand.length) parts.push(`Strong on ${cand.map(x => x.d.label.toLowerCase()).join(", ")}.`);
   const zname = z => (data.stays.find(s => s.zone === z)?.name || z).split(/[&,(:]/)[0].trim();
-  parts.push(f.moves === 0 ? `One hotel the whole trip, in ${zname(p.segments[0].zone)}.` : `${f.moves + 1} bases: ${p.segments.map(s => zname(s.zone)).join(" → ")}.`);
+  parts.push(p.hotel ? `Every day starts and ends at ${p.hotel}.` : f.moves === 0 ? `One hotel the whole trip, in ${zname(p.segments[0].zone)}.` : `${f.moves + 1} bases: ${p.segments.map(s => zname(s.zone)).join(" → ")}.`);
   return parts.join(" ");
 }
 
@@ -139,5 +139,5 @@ function compareTable(plans, data, pr) {
   }).join("");
   return `<div class="card compare"><table><thead>${head}</thead><tbody>${rowsTop}${body}
     <tr><td></td>${plans.map(p => `<td><button class="btn btn-gold btn-sm" data-open="${esc(p.key)}">Open</button></td>`).join("")}</tr></tbody></table>
-    <p class="small muted" style="padding:10px 14px;margin:0">Cell colour shows how well the plan does on what you want: for dimensions set to Avoid, a lower number is better.</p></div>`;
+    <p class="small muted" style="padding:10px 14px;margin:0">Cell color shows how well the plan does on what you want: for dimensions set to Avoid, a lower number is better.</p></div>`;
 }

@@ -4,7 +4,7 @@
 import { esc, toast } from "../util.js";
 import { extractItinerary, agentStep } from "../k2.js";
 import { runAgent, parseExtract } from "../engine/agent.js";
-import { checkItinerary, toMin } from "../engine/check.js";
+import { checkItinerary, toMin, WHEELCHAIR_RE } from "../engine/check.js";
 
 const EXAMPLES = [
   { label: "Dubai in July", text: `Day 1 — Monday 12 July 2027
@@ -28,7 +28,7 @@ Tuesday 29 December 2026
 ];
 const ICON = { extract: "scan-text", check_itinerary: "list-checks", search_places: "search", get_place: "file-search", travel_time: "car", find_alternatives: "shuffle", plan_trip: "map", recheck: "shield-check", retry: "rotate-ccw", finish: "sparkles" };
 const LABEL = { extract: "Read the itinerary", check_itinerary: "Check against Rihla's data", search_places: "Search places", get_place: "Look up facts", travel_time: "Travel time", find_alternatives: "Find alternatives", plan_trip: "Build plans", recheck: "Re-check the fix", retry: "Retry", finish: "Write the answer" };
-const KIND = { closed_temporarily: "Closed", closed_permanently: "Closed for good", not_open_yet: "Not open yet", out_of_season: "Out of season", closed_day: "Closed that day", outside_hours: "Outside opening hours", transfer: "Not enough time to get there", midday_heat: "Midday heat outdoors", long_day: "Very long day", closed_risk: "May still be closed" };
+const KIND = { closed_temporarily: "Closed", closed_permanently: "Closed for good", not_open_yet: "Not open yet", out_of_season: "Out of season", closed_day: "Closed that day", outside_hours: "Outside opening hours", transfer: "Not enough time to get there", midday_heat: "Midday heat outdoors", long_day: "Very long day", closed_risk: "May still be closed", step_free: "Not step-free", tight_transfer: "Tight transfer", date_past: "Dates in the past", partly_outside: "Partly outside opening hours", no_show: "No show at that time" };
 
 export const CHECK_EXAMPLES = EXAMPLES;
 export const traceHTML = (trace, live) => `<ol class="ck-steps">${trace.map(t => `<li class="${t.err ? "err" : ""}"><i data-lucide="${ICON[t.tool] || "dot"}"></i><b>${esc(LABEL[t.tool] || t.tool)}</b><span>${esc(t.view)}</span><em>${t.s.toFixed(1)} s</em></li>`).join("")}${live ? `<li class="live"><i data-lucide="loader"></i><b>Working</b><span>${esc(live)}</span><em></em></li>` : ""}</ol>`;
@@ -43,6 +43,7 @@ export async function runCheck(state, text, onStep = () => {}) {
     itin = parseExtract((await extractItinerary(text)).lines);
     const n = itin.days.reduce((s, d) => s + d.stops.length, 0);
     if (!n) throw new Error("no places found in the text");
+    if (WHEELCHAIR_RE.test(text)) itin.wheelchair = true;
     add("extract", `Found ${n} place${n > 1 ? "s" : ""} over ${itin.days.length} day${itin.days.length > 1 ? "s" : ""}`);
     onStep(trace, "Checking every stop…");
     const taskId = "ck" + Date.now().toString(36);
@@ -68,7 +69,7 @@ export function checkReport(state, chk0) {
       <p>${esc(i.text)}</p>${fixFor(i) ? `<p class="ck-fix"><i data-lucide="wand-2"></i> ${esc(fixFor(i))}</p>` : ""}
       ${i.evidence ? `<p class="small muted">Rihla data checked ${esc(i.evidence.last_checked)}${i.evidence.source ? ` · <a href="${esc(i.evidence.source)}" target="_blank" rel="noopener">source</a>` : ""}${i.evidence.confidence === "low" ? " · low confidence" : ""}${i.match === "weak" ? " · place guessed from the description" : ""}</p>` : ""}</li>`;
   const fixed = fin?.fixed_itinerary?.days?.length ? fin.fixed_itinerary : null;
-  const fixChk = fixed ? checkItinerary(fixed, state.data) : null;
+  const fixChk = fixed ? checkItinerary(fixed, state.data, { wheelchair: !!itin.wheelchair }) : null;
   return `
     <div class="ck-stats"><div><b>${chk.summary.checked}</b><span>of ${chk.summary.visits} stops checked</span></div><div class="${hard.length ? "bad" : "good"}"><b>${hard.length}</b><span>problem${hard.length === 1 ? "" : "s"}</span></div><div><b>${soft.length}</b><span>warning${soft.length === 1 ? "" : "s"}</span></div></div>
     ${fin?.summary ? `<p>${esc(clip(fin.summary))}</p>` : !ok ? `<p class="muted small">The agent did not finish a fix; the check below comes straight from Rihla's data.</p>` : ""}

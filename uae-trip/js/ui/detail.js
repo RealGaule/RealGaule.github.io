@@ -210,6 +210,13 @@ function dayTitle(d, data) {
 // ------------------------------------------------------------------ stays / budget / notes
 function stays(plan, state) {
   const { data, req } = state;
+  if (req.stayName) {   // white-label demo: the guest already has a hotel
+    const st = data.stays.find(x => x.zone === req.stayZone);
+    return `<div class="card stay-card"><h3 style="margin:0">You're staying at ${esc(req.stayName)}</h3>
+      <p style="margin:0">Every day of this plan starts and ends at the hotel${st ? `, in ${esc(st.name)}` : ""}. Travel times are measured from that area.</p>
+      ${st?.transit ? `<div class="small"><b>Getting around:</b> ${esc(st.transit)}</div>` : ""}
+      <p class="small muted">Demo. Not affiliated with or endorsed by ${esc(req.stayName)}.</p></div>`;
+  }
   return plan.segments.map(s => {
     const st = data.stays.find(x => x.zone === s.zone);
     if (!st) return "";
@@ -236,7 +243,7 @@ function budget(plan, state) {
   for (const l of c.lines) { sum[l.cat] = sum[l.cat] || [0, 0]; sum[l.cat][0] += l.min; sum[l.cat][1] += l.max; }
   const max = Math.max(...Object.values(sum).map(v => v[1]), 1);
   return `<div class="card panel">
-    <div class="muted small">Estimated total for ${c.people} traveller${c.people > 1 ? "s" : ""}, excluding flights</div>
+    <div class="muted small">Estimated total for ${c.people} traveler${c.people > 1 ? "s" : ""}, excluding flights</div>
     <div class="big-num">${moneyRange(c.min, c.max)}</div>
     <div class="muted">≈ ${money(c.perPerson)} per person</div>
     ${state.req.budget.perPersonAED ? `<div style="margin-top:6px">${c.perPerson <= state.req.budget.perPersonAED ? `<span class="tag ok">Within your budget of ${money(state.req.budget.perPersonAED)} per person</span>` : `<span class="tag warn">Above your budget of ${money(state.req.budget.perPersonAED)} per person</span>`}</div>` : ""}

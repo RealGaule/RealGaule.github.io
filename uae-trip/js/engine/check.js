@@ -5,12 +5,19 @@
 //           "soft" = works but costly (midday heat outdoors, very long day); "info" = needs action (booking, dress).
 // Every issue carries the evidence (hours, source url, last checked, confidence), so a person can verify it.
 
+import { haversineKm } from "./geo.js";
+
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const DAY_LONG = { sun: "Sunday", mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday" };
 const HOT = new Set([5, 6, 7, 8, 9]);
 const TOL = 15;          // minutes of slack on opening hours
 const MIN_STAY = 30;     // assumed minimum visit when only a start time is given
 const BUFFER = 5;        // minutes of slack on transfers (drive times are free-flow, i.e. already optimistic)
+const LATE = 15;         // a transfer short by more than this many minutes is "hard"; less is "tight" (soft)
+const WALK_KM = 1;       // closer than this in a straight line: walking, not driving (Burj Khalifa → Dubai Fountain)
+// OSRM is slower than TomTom's no-traffic time on long legs (median ratio 0.86 over 80 km, 0.92 for 30–80 km; E5, 300 legs).
+// The checker needs a lower bound, so legs of 30 km or more are scaled by 0.85: then under 2% of legs exceed TomTom's fastest time by 15 min.
+const LONG_KM = 30, LONG_F = 0.85;
 
 export const toMin = s => {   // "09:30", "9.30 am", "2:15 PM", "2027-11-08T09:30:00+04:00", "2027-11-08 14:00"
   if (typeof s !== "string") return null;
@@ -23,6 +30,20 @@ export const toMin = s => {   // "09:30", "9.30 am", "2:15 PM", "2027-11-08T09:3
   return h * 60 + mm;
 };
 export const hhmm = m => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+// "2027-07-07", "2027‑07‑07 (Wednesday)" (non-ASCII hyphens), "Tuesday, 9 February 2027", "February 9, 2027", "2027-11-08T09:30:00+04:00"
+const MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+const isoOf = (y, m, d) => (m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}` : null);
+export function normDate(s) {
+  if (!s) return null;
+  const t = String(s).replace(/[\u2010-\u2015\u2212]/g, "-");
+  let m = t.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return isoOf(+m[1], +m[2], +m[3]);
+  m = t.match(/(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,})\.?,?\s+(\d{4})/);
+  if (m && MON[m[2].slice(0, 3).toLowerCase()]) return isoOf(+m[3], MON[m[2].slice(0, 3).toLowerCase()], +m[1]);
+  m = t.match(/([A-Za-z]{3,})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})/);
+  if (m && MON[m[1].slice(0, 3).toLowerCase()]) return isoOf(+m[3], MON[m[1].slice(0, 3).toLowerCase()], +m[2]);
+  return null;
+}
 const addDays = (iso, n) => new Date(Date.parse(iso + "T12:00:00Z") + n * 86400000).toISOString().slice(0, 10);
 const dowOf = iso => DAYS[new Date(iso + "T12:00:00Z").getUTCDay()];
 
@@ -30,6 +51,15 @@ const dowOf = iso => DAYS[new Date(iso + "T12:00:00Z").getUTCDay()];
 export const GENERIC = new Set(["aquarium", "area", "art", "arts", "bay", "beach", "big", "boat", "camel", "castle", "center", "centre", "city", "club", "corniche", "creek", "crossing", "cruise", "cultural", "culture", "dam", "deck", "desert", "dhow", "district", "evening", "fort", "fortress", "gallery", "garden", "grand", "great", "guided", "heritage", "hike", "hotel", "house", "island", "lake", "mall", "marina", "market", "morning", "mosque", "mountain", "museum", "national", "new", "night", "observation", "old", "palace", "park", "pool", "promenade", "resort", "ride", "road", "safari", "show", "sky", "souk", "souq", "spa", "square", "station", "street", "sunset", "theme", "top", "tour", "tower", "trail", "view", "viewpoint", "village", "wadi", "walk", "water", "waterfront", "waterpark", "world", "zoo"]);   // travel words that do not identify a place on their own
 const STOP = new Set(["the", "a", "an", "of", "at", "in", "on", "and", "to", "for", "with", "by", "al", "el", "visit", "tour", "trip", "experience"]);
 const EMIRATE = { dubai: "dubai", abu: "abu-dhabi", dhabi: "abu-dhabi", sharjah: "sharjah", ajman: "ajman", fujairah: "fujairah", ras: "ras-al-khaimah", khaimah: "ras-al-khaimah", umm: "umm-al-quwain", quwain: "umm-al-quwain", ain: "abu-dhabi" };
+// City-level regions (Al Ain is its own, though it is in Abu Dhabi emirate). A stop that names a city can only match a place there.
+const REGION_WORDS = [[/\bal ain\b/, "ain"], [/\babu dhabi\b/, "auh"], [/\bdubai\b|\bhatta\b/, "dxb"], [/\bsharjah\b|\bkhor fakkan\b|\bkalba\b/, "shj"],
+  [/\bajman\b/, "ajm"], [/\bumm al quwain\b|\bquwain\b/, "uaq"], [/\bras al khaimah\b|\bkhaimah\b|\brak\b/, "rak"], [/\bfujairah\b|\bfujairh\b|\bdibba\b/, "fuj"]];
+const regionsOf = text => { const t = norm(text); return new Set(REGION_WORDS.filter(([re]) => re.test(t)).map(([, r]) => r)); };
+const regionOf = p => p.id.split("-")[0];
+// a morning safari is not the evening-safari record
+const TIME_WORDS = [/\b(morning|sunrise|breakfast)\b/i, /\b(evening|night|sunset|dinner|overnight)\b/i];
+const timeClash = (name, text) => TIME_WORDS.some((re, i) => re.test(name) && !re.test(text) && TIME_WORDS[1 - i].test(text));
+const regionOK = (p, regs) => !regs.size || regs.has(regionOf(p)) || (regionOf(p) === "ain" && regs.has("auh"));
 const norm = s => String(s).toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/['’`]/g, "").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
 const stem = w => (w.length > 4 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w);
 const words = s => norm(s).split(" ").filter(Boolean).map(stem);
@@ -64,29 +94,31 @@ const BAG = 7;   // names with this much distinctive information (sum of idf of 
 // A: the whole name as a phrase (it needs at least one distinctive word);
 // B: a name made only of generic words counts only next to its emirate ("Abu Dhabi Corniche");
 // C: two or more distinctive words, all present in any order ("Hatta kayaking ... Hatta Dam").
-function phraseCands(text, entries, idf) {
-  const seq = seqOf(text), loose = looseOf(text), bag = new Set(loose);
-  const em = new Set(words(text).map(w => EMIRATE[w]).filter(Boolean));
+function phraseCands(text, entries, idf, regs) {
+  const seq = seqOf(text), loose = looseOf(text), bag = new Set(loose), here = regionsOf(text);
   const out = [];
   for (const e of entries) for (const v of e.vs) {
+    if (timeClash(e.p.name, text)) continue;
     const dist = v.loose.filter(w => !GENERIC.has(w));
     const dspec = dist.reduce((s, w) => s + idf(w), 0), full = v.loose.reduce((s, w) => s + idf(w), 0);
-    if (dist.length && contains(loose, v.loose)) out.push({ p: e.p, spec: full + 1 });
+    // a one-word name left after removing its city ("Al Ain Oasis" → "oasis", "The Foundation Abu Dhabi" → "foundation") needs the city too (rule B)
+    const cityBound = v.seq.length > v.loose.length && v.loose.length === 1;
+    if (dist.length && !cityBound && contains(loose, v.loose)) out.push({ p: e.p, spec: full + 1 });
     else if (v.seq.length > v.loose.length && contains(seq, v.seq)) out.push({ p: e.p, spec: full + 1 });
-    else if (!dist.length && em.has(e.p.emirate) && contains(loose, v.loose)) out.push({ p: e.p, spec: full + 0.5 });
+    // C: a name made only of travel words counts next to its own city, in a short text ("Corniche, Abu Dhabi"), not inside a description
+    else if (!dist.length && here.has(regionOf(e.p)) && loose.length <= v.loose.length + 1 && contains(loose, v.loose)) out.push({ p: e.p, spec: full + 0.5 });
     else if (dspec >= BAG && dist.every(w => bag.has(w))) out.push({ p: e.p, spec: dspec });
   }
-  if (em.size) { const inEm = out.filter(c => em.has(c.p.emirate)); if (inEm.length) return inEm; }
-  return out;
+  return out.filter(c => regionOK(c.p, regs));   // a stop in another city is not this place, even if nothing else matches
 }
 function pick(cands, text, near, data) {
   if (!cands.length) return null;
   const top = Math.max(...cands.map(c => c.spec));
   let u = [...new Map(cands.filter(c => c.spec >= top - 0.01).map(c => [c.p.id, c])).values()];
-  if (u.length > 1) {   // tie: the emirate named in the text, then the place nearest the previous stop
-    const em = new Set(words(text).map(w => EMIRATE[w]).filter(Boolean));
-    const inEm = u.filter(c => em.has(c.p.emirate));
-    if (inEm.length) u = inEm;
+  if (u.length > 1) {   // tie: the city named in the text (strictly), then the place nearest the previous stop
+    const regs = regionsOf(text);
+    const inReg = u.filter(c => regs.has(regionOf(c.p)));
+    if (inReg.length) u = inReg;
   }
   if (u.length > 1 && near && data.geo) u.sort((x, y) => { try { return data.geo.drive(near, x.p.id).km - data.geo.drive(near, y.p.id).km; } catch { return 0; } });
   return u.length === 1 || near ? u[0].p : null;
@@ -97,11 +129,12 @@ export function matchPlace(name, data, { near = null } = {}) {
   const { entries, idf } = index(data);
   const n = norm(name);
   if (!n) return null;
-  for (const e of entries) if (e.full.has(n) || e.full.has(norm(short(name)))) return { p: e.p, score: 1, strength: "exact" };
+  const regs = regionsOf(name);   // from the whole text: "Sheikh Zayed Mosque – Fujairah" is not the Abu Dhabi mosque
+  for (const e of entries) if ((e.full.has(n) || e.full.has(norm(short(name)))) && regionOK(e.p, regs) && !timeClash(e.p.name, name)) return { p: e.p, score: 1, strength: "exact" };
   const head = headOf(name);
-  let p = pick(phraseCands(head, entries, idf), head, near, data);
+  let p = pick(phraseCands(head, entries, idf, regs), head, near, data);
   if (p) return { p, score: 0.9, strength: "head" };
-  p = pick(phraseCands(name, entries, idf), name, near, data);
+  p = pick(phraseCands(name, entries, idf, regs), name, near, data);
   if (p) return { p, score: 0.6, strength: "weak" };
   return null;
 }
@@ -121,15 +154,21 @@ function evidence(p) {
 }
 
 // ------------------------------------------------------------------ the check
-export function checkItinerary(itin, data, { geo = data.geo } = {}) {
+// A traveler who uses a wheelchair (said anywhere in their text): turns on the step-free checks.
+export const WHEELCHAIR_RE = /\b(wheel ?chairs?|step[- ]free|mobility scooter|reduced mobility|can(no|')t (walk far|climb stairs))\b/i;
+
+export function checkItinerary(itin, data, { geo = data.geo, wheelchair = !!itin.wheelchair, today = new Date().toISOString().slice(0, 10) } = {}) {
   const issues = [], stops = [];
-  const start = itin.start || itin.days?.[0]?.date || null;
+  const start = normDate(itin.start) || normDate(itin.days?.[0]?.date) || null;
+  let shifted = 0;
   let strength = null;
   const add = (sev, kind, day, stop, text, p, extra = {}) => issues.push({ severity: sev, kind, day, stop, text, ...(p ? { evidence: evidence(p), match: strength } : {}), ...extra });
   let unmatched = 0, visits = 0;
 
   (itin.days || []).forEach((d, di) => {
-    const date = d.date || (start ? addDays(start, di) : null);
+    let date = normDate(d.date) || (start ? addDays(start, di) : null);
+    // a trip is in the future: a date in the past means the year is wrong (LLMs often write last year's); check the next one
+    if (date && today && date < today) { let y = +date.slice(0, 4), g = 0; while (`${y}${date.slice(4)}` < today && g++ < 3) y++; date = `${y}${date.slice(4)}`; shifted++; }
     const dow = date ? dowOf(date) : null, month = date ? +date.slice(5, 7) : null;
     const items = (d.stops || []).filter(s => (s.type || "visit") === "visit");
     let prev = null, first = null, last = null, prevId = null;
@@ -144,6 +183,9 @@ export function checkItinerary(itin, data, { geo = data.geo } = {}) {
       if (st !== null) { first = first ?? st; last = Math.max(last ?? 0, en ?? st + MIN_STAY); }
       if (!m) { unmatched++; prev = null; return; }
       const p = m.p; prevId = p.id; strength = m.strength;
+      // step-free access, only when the traveler said they use a wheelchair (Rihla's access data is not sourced per place: never "hard")
+      if (wheelchair && p.wheelchair === "no") add("soft", "step_free", di + 1, label, `Rihla's data lists ${p.name} as not step-free. Check access with the venue before you go.`, p);
+      else if (wheelchair && p.wheelchair !== "yes") add("info", "step_free", di + 1, label, `${p.name} is ${p.wheelchair === "partial" ? "only partly step-free" : "missing step-free access information"} in Rihla's data.`, p);
 
       // status and season
       if (p.status === "permanently_closed") add("hard", "closed_permanently", di + 1, label, `${p.name} has closed permanently.`, p);
@@ -162,9 +204,17 @@ export function checkItinerary(itin, data, { geo = data.geo } = {}) {
         else if (iv && st !== null) {
           const e = en ?? st + Math.min(MIN_STAY, p.duration_min || MIN_STAY);
           const fits = iv.some(([a, b]) => st >= a - TOL && e <= b + TOL);
-          if (!fits) {
+          // minutes of the stop inside the best opening interval (with the tolerance), and minutes lost
+          const inside = Math.max(0, ...iv.map(([a, b]) => Math.min(e, b + TOL) - Math.max(st, a - TOL)));
+          const lost = Math.max(0, e - st - inside);
+          const when = `the plan has ${hhmm(st)}${en !== null ? "–" + hhmm(en) : ""}`;
+          if (p.schedule === "shows") {   // a show venue: being there for any show is enough
+            if (!inside) add("soft", "no_show", di + 1, label, `No show at ${p.name} during this stop: shows run ${fmtIv(iv)} on ${DAY_LONG[dow]}s; ${when}.`, p, { date });
+          } else if (!fits) {
             const early = iv.every(([a]) => st < a - TOL);
-            add("hard", "outside_hours", di + 1, label, `${p.name} is open ${fmtIv(iv)} on ${DAY_LONG[dow]}s; the plan has ${hhmm(st)}${en !== null ? "–" + hhmm(en) : ""}${early ? " (before it opens)" : ""}.`, p, { date });
+            const txt = `${p.name} is open ${fmtIv(iv)} on ${DAY_LONG[dow]}s; ${when}${early ? " (before it opens)" : ""}.`;
+            if (!inside || lost >= 45) add("hard", "outside_hours", di + 1, label, txt, p, { date, lost_min: lost });
+            else add("soft", "partly_outside", di + 1, label, txt.replace(/\.$/, `, so about ${lost} min of the visit falls outside opening hours.`), p, { date, lost_min: lost });
           }
         }
       }
@@ -179,9 +229,15 @@ export function checkItinerary(itin, data, { geo = data.geo } = {}) {
       // transfer from the previous checked stop
       if (prev && st !== null && prev.end !== null && geo) {
         try {
-          const dr = geo.drive(prev.id, p.id);
-          const gap = st - prev.end;
-          if (dr.km >= 1 && gap + BUFFER < dr.min) add("hard", "transfer", di + 1, label, `From ${prev.name} to ${p.name} is about ${dr.min} min by car (${Math.round(dr.km)} km) without traffic; the plan allows ${Math.max(0, gap)} min.`, p, { need_min: dr.min, gap_min: gap, km: dr.km });
+          const a = geo.point(prev.id), b = geo.point(p.id);
+          const crow = a && b ? haversineKm(a, b) : null;
+          const walk = crow !== null && crow < WALK_KM;
+          let dr = walk ? { min: Math.max(3, Math.round(crow * 1.3 / 4.8 * 60)), km: crow * 1.3 } : geo.drive(prev.id, p.id);
+          if (!walk && dr.km >= LONG_KM) dr = { ...dr, min: Math.round(dr.min * LONG_F) };
+          const gap = st - prev.end, short = dr.min - Math.max(0, gap);
+          const how = walk ? `a ${dr.min}-minute walk` : `about ${dr.min} min by car (${Math.round(dr.km)} km) without traffic`;
+          if (short > LATE) add("hard", "transfer", di + 1, label, `From ${prev.name} to ${p.name} is ${how}; the plan allows ${Math.max(0, gap)} min.`, p, { need_min: dr.min, gap_min: gap, km: dr.km, walk });
+          else if (short > BUFFER) add("soft", "tight_transfer", di + 1, label, `From ${prev.name} to ${p.name} is ${how}; the plan allows ${Math.max(0, gap)} min, so you would arrive about ${short} min late.`, p, { need_min: dr.min, gap_min: gap, km: dr.km, walk });
         } catch { /* point unknown to the matrix */ }
       }
       prev = { id: p.id, name: p.name, end: st !== null ? (en ?? st + Math.min(MIN_STAY, p.duration_min || MIN_STAY)) : null };
@@ -189,6 +245,7 @@ export function checkItinerary(itin, data, { geo = data.geo } = {}) {
     if (first !== null && last !== null && last - first > 13 * 60) add("soft", "long_day", di + 1, null, `Day ${di + 1} runs ${Math.round((last - first) / 60)} hours from first to last stop.`, null);
   });
 
+  if (shifted) add("info", "date_past", null, null, `Some dates in the itinerary are in the past, so the year looks wrong; they were checked as the next year.`, null);
   const count = sev => issues.filter(i => i.severity === sev).length;
   const summary = {
     visits, checked: visits - unmatched, unmatched,

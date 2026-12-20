@@ -1,10 +1,10 @@
 // Rihla — the agent: K2 decides which tool to call; the tools run here, on Rihla's checked data.
 // Pure module (no DOM). The model is injected (`callModel`), so the same loop runs in the browser (via the Worker)
 // and in Node tests (direct API). Every step is reported through `onStep` for the visible trace.
-import { checkItinerary, matchPlace, hhmm } from "./check.js";
+import { checkItinerary, matchPlace, hhmm, WHEELCHAIR_RE } from "./check.js";
 import { plan } from "./plan.js";
 import { INTERESTS } from "./dims.js";
-import { ground } from "./assist.js";
+import { ground, domainsIn } from "./assist.js";
 
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const short = n => String(n).split(/\s[—–-]\s|\s\(/)[0].trim();
@@ -82,7 +82,7 @@ export function makeTools(data, state = {}) {
       return { result: r, view: `${short(p.name)}: ${p.status.replace("_", " ")}, checked ${p.last_checked}`, place: p.id };
     },
     check_itinerary: (itin) => {
-      const r = checkItinerary(itin, data);
+      const r = checkItinerary(itin, data, { wheelchair: !!state.wheelchair });
       state.lastCheck = { itinerary: itin, ...r };
       if (state.checks = (state.checks || 0) + 1, state.checks > 1 && (!state.best || r.summary.hard < state.best.hard)) state.best = { itinerary: itin, hard: r.summary.hard };
       const issues = r.issues.filter(i => i.severity !== "info").map(i => ({ day: i.day, place: i.stop, severity: i.severity, kind: i.kind, text: i.text, checked: i.evidence?.last_checked, confidence: i.evidence?.confidence, match: i.match }));
@@ -101,10 +101,10 @@ export function makeTools(data, state = {}) {
       if (!p) return { result: { none: `"${place}" is not in Rihla's data.` }, view: `No alternatives: unknown place` };
       const dow = date ? DAYS[(new Date(date + "T12:00:00Z").getUTCDay() + 6) % 7] : null, month = date ? +date.slice(5, 7) : null;
       const tags = Object.entries(p.tags || {}).filter(([, v]) => v >= 2).map(([k]) => k);
-      const alts = data.pois.filter(q => q.id !== p.id && q.status === "open" && (!month || q.months_open.includes(month)) && (!dow || !Array.isArray(q.hours?.[dow]) || q.hours[dow].length > 0))
+      const alts = data.pois.filter(q => q.id !== p.id && q.status === "open" && !(state.wheelchair && q.wheelchair === "no") && (!month || q.months_open.includes(month)) && (!dow || !Array.isArray(q.hours?.[dow]) || q.hours[dow].length > 0))
         .map(q => { let km; try { km = data.geo.drive(p.id, q.id).km; } catch { km = 999; } return { q, km, s: (q.category === p.category ? 3 : 0) + tags.filter(t => (q.tags?.[t] || 0) >= 2).length + q.signature - km / 25 }; })
         .filter(x => x.km < 60).sort((a, b) => b.s - a.s).slice(0, 3);
-      const res = alts.map(({ q, km }) => ({ id: q.id, name: short(q.name), category: q.category, km_away: Math.round(km), hours: dow ? (q.hours?.[dow] === "24h" ? "24h" : (q.hours?.[dow] || []).map(x => x.join("-")).join(",") || "?") : undefined, confidence: q.confidence }));
+      const res = alts.map(({ q, km }) => ({ id: q.id, name: short(q.name), category: q.category, km_away: Math.round(km), ...(state.wheelchair ? { step_free: q.wheelchair } : {}), hours: dow ? (q.hours?.[dow] === "24h" ? "24h" : (q.hours?.[dow] || []).map(x => x.join("-")).join(",") || "?") : undefined, confidence: q.confidence }));
       return { result: res, view: `Alternatives to ${short(p.name)}: ${res.map(r => r.name).join(", ") || "none"}` };
     },
     plan_trip: (a) => {
@@ -113,7 +113,7 @@ export function makeTools(data, state = {}) {
       const must = (a.must_see || []).map(n => find(data, n)).filter(Boolean);
       const req = { start: a.start_date, days: Math.max(1, Math.min(14, a.days || 4)), pace: a.pace || "balanced",
         arrive: { airport: a.arrive_airport || "DXB", time: "morning" }, depart: { airport: a.arrive_airport || "DXB", time: "evening" },
-        party: { adults: Math.max(1, a.adults || 2), children: a.children || 0, seniors: a.seniors || 0 }, budget: { tier: a.budget || "mid" }, car: !!a.car,
+        party: { adults: Math.max(1, a.adults || 2), children: a.children || 0, seniors: a.seniors || 0, wheelchair: !!state.wheelchair }, budget: { tier: a.budget || "mid" }, car: !!a.car,
         prefs, mustSee: must.filter(p => p.status === "open" || p.status === "seasonal").map(p => p.id), exclude: [], wz: {} };
       const out = plan(data, req);
       state.req = req; state.plans = out.plans;
@@ -128,25 +128,26 @@ export function makeTools(data, state = {}) {
   };
 }
 
-// Keep only what the tools said: sentences with a time, an AED amount or a web domain that no tool result contains are dropped.
-const DOMAIN = /\b([a-z0-9-]+\.)+(com|ae|org|net|gov)\b/gi;
+// Keep only what the tools said: sentences with a time, an AED amount or a web address that no tool result contains are dropped.
+// Web addresses must come from a tool result, never from the user's text: a pasted itinerary can carry an injected link.
 export function groundFinal(fin, messages) {
   // allowed: what the tools returned, what the user wrote, and the times of the agent's own (re-checked) schedule
-  const src = messages.filter(m => m.role === "tool" || m.role === "user").map(m => m.content).join(" \n ") + " \n " + JSON.stringify(fin.fixed_itinerary || {});
-  const low = src.toLowerCase();
+  const toolText = messages.filter(m => m.role === "tool").map(m => m.content).join(" \n ");
+  const src = toolText + " \n " + messages.filter(m => m.role === "user").map(m => m.content).join(" \n ") + " \n " + JSON.stringify(fin.fixed_itinerary || {});
+  const low = toolText.toLowerCase();
   let dropped = 0;
   const clean = t => {
     if (!t) return t;
     const g = ground(t, src); dropped += g.dropped.length;
-    return g.text.split(/(?<=[.!?])\s+/).filter(sen => { const bad = (sen.match(DOMAIN) || []).some(d => !low.includes(d.toLowerCase())); if (bad) dropped++; return !bad; }).join(" ");
+    return g.text.split(/(?<=[.!?])\s+/).filter(sen => { const bad = domainsIn(sen).some(d => !low.includes(d)); if (bad) dropped++; return !bad; }).join(" ");
   };
-  const final = { ...fin, summary: clean(fin.summary), problems: (fin.problems || []).map(p => ({ ...p, problem: clean(p.problem), fix: clean(p.fix) })) };
+  const final = { ...fin, summary: clean(fin.summary), problems: (Array.isArray(fin.problems) ? fin.problems : []).filter(p => p && typeof p === "object").map(p => ({ ...p, problem: clean(p.problem), fix: clean(p.fix) })) };
   return { final, dropped };
 }
 
 // One agent run. callModel(messages, tools, toolChoice) -> { message: {content, tool_calls}, usage }.
 export async function runAgent({ task, data, callModel, onStep = () => {}, maxSteps = 12, firstTool = null, itinerary = null, today = new Date().toISOString().slice(0, 10) }) {
-  const state = {}, tools = makeTools(data, state), trace = [];
+  const state = { wheelchair: !!itinerary?.wheelchair || WHEELCHAIR_RE.test(task) }, tools = makeTools(data, state), trace = [];
   const messages = [{ role: "system", content: SYSTEM }, { role: "user", content: `Today is ${today}.\n\n${task}` }];
   let usage = { prompt_tokens: 0, completion_tokens: 0 }, calls = 0;
   if (itinerary) {   // the code makes the first tool call itself; the model continues from its result
@@ -179,9 +180,9 @@ export async function runAgent({ task, data, callModel, onStep = () => {}, maxSt
       if (name === "finish" && args) {
         // adapt: re-check the agent's own corrected itinerary; one revision round if it still has hard problems
         if (args.fixed_itinerary?.days?.length) {
-          let rc = checkItinerary(args.fixed_itinerary, data);
+          let rc = checkItinerary(args.fixed_itinerary, data, { wheelchair: state.wheelchair });
           if (state.best && state.best.hard < rc.summary.hard) {   // the model checked a better version itself: use that one
-            args.fixed_itinerary = state.best.itinerary; rc = checkItinerary(args.fixed_itinerary, data);
+            args.fixed_itinerary = state.best.itinerary; rc = checkItinerary(args.fixed_itinerary, data, { wheelchair: state.wheelchair });
             trace.push({ tool: "recheck", view: "Used the best version the agent had already checked", ms: 0 }); onStep(trace.at(-1), trace);
           }
           const hard = rc.issues.filter(i => i.severity === "hard");

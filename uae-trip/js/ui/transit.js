@@ -143,7 +143,7 @@ function facts() {
       <li><b>Tram</b> along Al Sufouh and Dubai Marina, linking with the metro at DMCC and Dubai Marina, and with the Palm Monorail.</li>
       <li><b>Abra</b> across the Creek: AED 1 (traditional) or AED 2 (modern), about 07:00–23:50.</li>
       <li><b>Etihad Rail</b> from Al Yalayis (Jumeirah Golf Estates) to Abu Dhabi and Fujairah since 2026; feeder bus F38 links it to the metro.</li></ul>
-      <p class="small muted">Lines: RTA Dubai GTFS (network of August 2025, Dubai Open Data licence). Fares and hours from Visit Dubai and the press; check RTA before you travel.</p>`;
+      <p class="small muted">Lines: RTA Dubai GTFS (network of August 2025, Dubai Open Data license). Fares and hours from Visit Dubai and the press; check RTA before you travel.</p>`;
   } else {
     const f = t.abu_dhabi_bus?.fare_aed || {};
     el.innerHTML = `<h4>Getting around Abu Dhabi</h4><ul>

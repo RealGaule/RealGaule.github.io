@@ -155,7 +155,7 @@ function k2Changes(r) {
   if (r.airport_in && apts.includes(r.airport_in)) changes.push({ kind: "arr", v: r.airport_in, text: `landing at ${r.airport_in}` });
   if (r.airport_out && apts.includes(r.airport_out)) changes.push({ kind: "dep", v: r.airport_out, text: `leaving from ${r.airport_out}` });
   if (["relaxed", "balanced", "packed"].includes(r.pace)) changes.push({ kind: "pace", v: r.pace, text: `${r.pace} pace` });
-  if (r.party) changes.push({ kind: "party", v: r.party, text: [r.party.adults ? `${r.party.adults} adults` : "", r.party.children ? `${r.party.children} children` : "", r.party.seniors ? `${r.party.seniors} seniors` : "", r.party.wheelchair ? "wheelchair" : ""].filter(Boolean).join(", ") || "travellers" });
+  if (r.party) changes.push({ kind: "party", v: r.party, text: [r.party.adults ? `${r.party.adults} adults` : "", r.party.children ? `${r.party.children} children` : "", r.party.seniors ? `${r.party.seniors} seniors` : "", r.party.wheelchair ? "wheelchair" : ""].filter(Boolean).join(", ") || "travelers" });
   if (r.car !== null && r.car !== undefined) changes.push({ kind: "car", v: !!r.car, text: r.car ? "rent a car" : "no car" });
   if (r.budget_tier) changes.push({ kind: "tier", v: r.budget_tier, text: `${W.TIER_LABEL[r.budget_tier] || r.budget_tier} budget` });
   if (r.vegetarian) changes.push({ kind: "veg", v: true, text: "vegetarian" });
