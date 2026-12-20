@@ -131,16 +131,21 @@ export function makeTools(data, state = {}) {
 
 // Keep only what the tools said: sentences with a time, an AED amount or a web address that no tool result contains are dropped.
 // Web addresses must come from a tool result, never from the user's text: a pasted itinerary can carry an injected link.
+const RANGE = /(\d{1,2}:\d{2})\s*(?:[–—-]|to)\s*(\d{1,2}:\d{2})/g;
+const rangeKey = (a, b) => [a, b].map(x => x.padStart(5, "0")).join("-");
+const hoursClaims = sen => [...String(sen).matchAll(/\b(?:open|opens|opening hours|hours)\b[^.;:]{0,30}?(\d{1,2}:\d{2})\s*(?:[–—-]|to)\s*(\d{1,2}:\d{2})/gi)].map(m => rangeKey(m[1], m[2]));
 export function groundFinal(fin, messages) {
   // allowed: what the tools returned, what the user wrote, and the times of the agent's own (re-checked) schedule
   const toolText = messages.filter(m => m.role === "tool").map(m => m.content).join(" \n ");
   const src = toolText + " \n " + messages.filter(m => m.role === "user").map(m => m.content).join(" \n ") + " \n " + JSON.stringify(fin.fixed_itinerary || {});
   const low = toolText.toLowerCase();
+  // an opening-hours claim ("open 11:00–15:30") must match a range a tool gave: single times also occur in the user's own schedule
+  const toolRanges = new Set([...toolText.matchAll(RANGE)].map(m => rangeKey(m[1], m[2])));
   let dropped = 0;
   const clean = t => {
     if (!t) return t;
     const g = ground(t, src); dropped += g.dropped.length;
-    return g.text.split(/(?<=[.!?])\s+/).filter(sen => { const bad = domainsIn(sen).some(d => !low.includes(d)); if (bad) dropped++; return !bad; }).join(" ");
+    return g.text.split(/(?<=[.!?])\s+/).filter(sen => { const bad = domainsIn(sen).some(d => !low.includes(d)) || hoursClaims(sen).some(r => !toolRanges.has(r)); if (bad) dropped++; return !bad; }).join(" ");
   };
   const final = { ...fin, summary: clean(fin.summary), problems: (Array.isArray(fin.problems) ? fin.problems : []).filter(p => p && typeof p === "object").map(p => ({ ...p, problem: clean(p.problem), fix: clean(p.fix) })) };
   return { final, dropped };
