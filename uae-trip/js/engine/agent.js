@@ -1,7 +1,7 @@
 // Rihla — the agent: K2 decides which tool to call; the tools run here, on Rihla's checked data.
 // Pure module (no DOM). The model is injected (`callModel`), so the same loop runs in the browser (via the Worker)
 // and in Node tests (direct API). Every step is reported through `onStep` for the visible trace.
-import { checkItinerary, matchPlace, hhmm, WHEELCHAIR_RE } from "./check.js";
+import { checkItinerary, matchPlace, hhmm, toMin, normDate, openIntervals, WHEELCHAIR_RE } from "./check.js";
 import { plan } from "./plan.js";
 import { INTERESTS } from "./dims.js";
 import { ground, domainsIn } from "./assist.js";
@@ -84,6 +84,7 @@ export function makeTools(data, state = {}) {
     check_itinerary: (itin) => {
       const r = checkItinerary(itin, data, { wheelchair: !!state.wheelchair });
       state.lastCheck = { itinerary: itin, ...r };
+      state.firstCheck ||= state.lastCheck;
       if (state.checks = (state.checks || 0) + 1, state.checks > 1 && (!state.best || r.summary.hard < state.best.hard)) state.best = { itinerary: itin, hard: r.summary.hard };
       const issues = r.issues.filter(i => i.severity !== "info").map(i => ({ day: i.day, place: i.stop, severity: i.severity, kind: i.kind, text: i.text, checked: i.evidence?.last_checked, confidence: i.evidence?.confidence, match: i.match }));
       const unmatched = r.stops.filter(s => !s.id).map(s => s.name);
@@ -146,6 +147,41 @@ export function groundFinal(fin, messages) {
 }
 
 // One agent run. callModel(messages, tools, toolChoice) -> { message: {content, tool_calls}, usage }.
+// Deterministic timing repair: a stop still outside opening hours, or arriving too late after a drive, is moved
+// (same length, or shortened to at least 30 min) into its opening window if that does not overlap its neighbors.
+// The model chooses what to visit; code fixes when.
+export function repairTimes(itin, data, opts = {}) {
+  const out = JSON.parse(JSON.stringify(itin)), changes = [];
+  const chk = checkItinerary(out, data, opts);
+  for (const i of chk.issues.filter(x => x.severity === "hard" && (x.kind === "outside_hours" || x.kind === "transfer"))) {
+    const day = out.days[i.day - 1], date = normDate(day?.date);
+    const k = day?.stops.findIndex(s => (s.place || s.name) === i.stop);
+    if (!date || k < 0) continue;
+    const s = day.stops[k], p = data.poisById.get(i.evidence?.id);
+    const st = toMin(s.start), en = toMin(s.end);
+    if (!p || st === null) continue;
+    const dur = en !== null && en > st ? en - st : 60;
+    const prevEnd = k > 0 ? toMin(day.stops[k - 1].end) ?? toMin(day.stops[k - 1].start) : null;
+    const nextStart = k + 1 < day.stops.length ? toMin(day.stops[k + 1].start) : null;
+    const need = i.kind === "transfer" ? (i.need_min || 0) : 0;
+    for (const [a, b] of openIntervals(p, date) || []) {
+      const s1 = Math.max(a, i.kind === "transfer" ? (prevEnd ?? st) + need : st, prevEnd ?? 0);
+      const e1 = Math.min(b, s1 + dur, nextStart ?? Infinity);
+      if (e1 - s1 >= Math.min(30, dur)) { changes.push(`${i.stop}: ${hhmm(st)} → ${hhmm(s1)}`); s.start = hhmm(s1); s.end = hhmm(e1); break; }
+    }
+  }
+  return { itin: out, changes };
+}
+
+// A plain summary written by code from the check results, used when the model's summary is empty.
+function codeSummary(state) {
+  const c = state.firstCheck?.summary, f = state.fixCheck?.summary;
+  if (!c) return "";
+  const n = c.hard;
+  return `Rihla checked ${c.checked} of ${c.visits} stops and found ${n || "no"} problem${n === 1 ? "" : "s"}.` +
+    (f ? (f.hard ? ` The corrected plan still has ${f.hard} flagged.` : n ? " The corrected plan below fixes them and was re-checked." : "") : "");
+}
+
 export async function runAgent({ task, data, callModel, onStep = () => {}, maxSteps = 12, firstTool = null, itinerary = null, today = new Date().toISOString().slice(0, 10) }) {
   const state = { wheelchair: !!itinerary?.wheelchair || WHEELCHAIR_RE.test(task) }, tools = makeTools(data, state), trace = [];
   const messages = [{ role: "system", content: SYSTEM }, { role: "user", content: `Today is ${today}.\n\n${task}` }];
@@ -178,6 +214,13 @@ export async function runAgent({ task, data, callModel, onStep = () => {}, maxSt
       const name = tc.function?.name; let args = {};
       try { args = JSON.parse(tc.function?.arguments || "{}"); } catch { args = null; }
       if (name === "finish" && args) {
+        // hard problems but no corrected plan: ask once for one (K2 sometimes describes the fix only in words)
+        if (!args.fixed_itinerary?.days?.length && state.firstCheck?.summary.hard > 0 && !state.askedFix) {
+          state.askedFix = true;
+          trace.push({ tool: "recheck", view: "No corrected plan given; asking for one", ms: Date.now() - t0 }); onStep(trace.at(-1), trace);
+          messages.push({ role: "tool", tool_call_id: tc.id, content: JSON.stringify({ not_accepted: "The itinerary has hard problems. Call finish again with fixed_itinerary: all days, keeping every stop that was fine and changing only the broken ones." }) });
+          continue;
+        }
         // adapt: re-check the agent's own corrected itinerary; one revision round if it still has hard problems
         if (args.fixed_itinerary?.days?.length) {
           let rc = checkItinerary(args.fixed_itinerary, data, { wheelchair: state.wheelchair });
@@ -193,9 +236,19 @@ export async function runAgent({ task, data, callModel, onStep = () => {}, maxSt
             messages.push({ role: "tool", tool_call_id: tc.id, content: JSON.stringify({ not_accepted: "Your corrected itinerary still has problems. Fix them and call finish again.", issues: hard.map(i => ({ day: i.day, place: i.stop, text: i.text })) }) });
             continue;
           }
+          if (hard.some(h => h.kind === "outside_hours" || h.kind === "transfer")) {   // last resort: move times in code
+            const rp = repairTimes(args.fixed_itinerary, data, { wheelchair: state.wheelchair });
+            const rc2 = checkItinerary(rp.itin, data, { wheelchair: state.wheelchair });
+            const hard2 = rc2.issues.filter(i => i.severity === "hard");
+            if (rp.changes.length && hard2.length < hard.length) {
+              args.fixed_itinerary = rp.itin; state.fixCheck = rc2; hard.splice(0, hard.length, ...hard2);
+              trace.push({ tool: "recheck", view: `Moved ${rp.changes.length} time${rp.changes.length > 1 ? "s" : ""} into opening hours (${rp.changes.join("; ")})`, ms: 0 }); onStep(trace.at(-1), trace);
+            }
+          }
           trace.push({ tool: "recheck", view: hard.length ? `Re-checked the corrected plan: ${hard.length} problem${hard.length > 1 ? "s" : ""} still flagged` : "Re-checked the corrected plan: no problems", ms: 0 }); onStep(trace.at(-1), trace);
         }
         const g = groundFinal(args, messages);
+        if (!String(g.final.summary || "").trim()) g.final.summary = codeSummary(state);   // K2 sometimes leaves it empty
         trace.push({ tool: "finish", view: g.dropped ? `Answer written (${g.dropped} unsupported detail${g.dropped > 1 ? "s" : ""} removed)` : "Answer written", ms: Date.now() - t0 }); onStep(trace.at(-1), trace);
         return { ok: true, final: g.final, dropped: g.dropped, trace, state, usage, calls, finishedBy: "finish" };
       }

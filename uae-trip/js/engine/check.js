@@ -146,6 +146,8 @@ function intervals(p, dow) {
   if (h === "24h") return { iv: [[0, 1440 * 2]] };
   return { iv: h.map(([a, b]) => { const s = toMin(a), e0 = toMin(b); return [s, e0 <= s ? e0 + 1440 : e0]; }) };
 }
+// opening intervals (minutes) of a place on a date, or null if unknown
+export const openIntervals = (p, isoDate) => intervals(p, dowOf(isoDate)).iv;
 const fmtIv = iv => iv.map(([a, b]) => `${hhmm(a)}–${hhmm(b)}`).join(", ");
 
 function evidence(p) {
