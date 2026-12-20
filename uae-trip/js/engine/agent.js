@@ -178,6 +178,16 @@ export function repairTimes(itin, data, opts = {}) {
   return { itin: out, changes };
 }
 
+// K2 often returns only the days it changed: keep every original day the fix left out, in date order.
+export function mergeDays(orig, fixed) {
+  const key = d => normDate(d.date) || d.date;
+  const have = new Set(fixed.days.map(key));
+  const missing = (orig.days || []).filter(d => !have.has(key(d)));
+  if (!missing.length) return fixed;
+  const days = [...fixed.days, ...missing].sort((a, b) => String(key(a)).localeCompare(String(key(b))));
+  return { ...fixed, days };
+}
+
 // A plain summary written by code from the check results, used when the model's summary is empty.
 function codeSummary(state) {
   const c = state.firstCheck?.summary, f = state.fixCheck?.summary;
@@ -227,6 +237,7 @@ export async function runAgent({ task, data, callModel, onStep = () => {}, maxSt
           continue;
         }
         // adapt: re-check the agent's own corrected itinerary; one revision round if it still has hard problems
+        if (args.fixed_itinerary?.days?.length && state.firstCheck) args.fixed_itinerary = mergeDays(state.firstCheck.itinerary, args.fixed_itinerary);
         if (args.fixed_itinerary?.days?.length) {
           let rc = checkItinerary(args.fixed_itinerary, data, { wheelchair: state.wheelchair });
           if (state.best && state.best.hard < rc.summary.hard) {   // the model checked a better version itself: use that one
