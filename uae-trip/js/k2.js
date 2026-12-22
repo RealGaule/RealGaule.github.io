@@ -30,7 +30,13 @@ async function call(path, body, timeoutMs = 90000) {
 
 // any language -> English, so the site's own search and routing understand it
 export const toEnglish = text => call("/translate", { text }, 25000).catch(e => { if (e.limited) throw e; return call("/translate", { text }, 25000); }).then(r => r.en);   // K2 is sometimes busy: one retry
-export const parseWishes = text => call("/parse", { text });
+export const parseWishes = (text, asked = null) => call("/parse", { text, asked }, 45000);
+// Rihla's own short lines in the traveler's language; English if K2 cannot
+export const localize = (texts, like, strict = true) => call("/translate", { texts, like }, 20000).then(r => (r.texts?.length === texts.length && r.texts.every(x => sameScripts(x, like) && !(strict && /[^\P{L}\p{Script=Latin}]/u.test(like) && /(?<![\w.])[a-z]{4,}/.test(x))) ? r.texts : null)).catch(() => null);
+// K2 sometimes slips in a word from another language: such a translation is not used
+const SCRIPTS = ["Han", "Hiragana", "Katakana", "Hangul", "Arabic", "Hebrew", "Cyrillic", "Greek", "Devanagari", "Bengali", "Tamil", "Telugu", "Thai"].map(s => new RegExp(`\\p{Script=${s}}`, "u"));
+const JA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
+export const sameScripts = (x, like) => SCRIPTS.every(re => !re.test(x) || re.test(like) || (JA.test(like) && (JA.test(x[0]) || re.source.includes("Han") || re.source.includes("kana"))));
 // itinerary checker: pasted text -> "date | start | end | place" lines; one step of the agent loop (tools run in the browser)
 export const extractItinerary = text => call("/extract", { text }, 60000);
 export const agentStep = (task_id, messages, tools, tool_choice) => call("/agent-step", { task_id, messages: messages.filter(m => m.role !== "system"), tools, tool_choice }, 70000);

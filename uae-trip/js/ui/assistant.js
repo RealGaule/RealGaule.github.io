@@ -4,8 +4,9 @@
 // existing plan is shown as a card first and needs a tap; every applied change can be undone.
 import { $, $$, esc, icons, toast, CAT_ICON } from "../util.js";
 import * as A from "../engine/assist.js";
-import { askK2, parseWishes, toEnglish, quota } from "../k2.js";
+import { askK2, parseWishes, toEnglish, localize, quota } from "../k2.js";
 import { parsePreview, applyParsed, current as wizardScreen } from "./wizard.js";
+import { newIntake, noteSaid, nextQuestion, applyOption, mergeParty, recap } from "../engine/intake.js";
 import { proposeEdit, applyEdit, undoEdit } from "./detail.js";
 import { runCheck, checkReport, previewReport, reportView, traceHTML, reportAction, checkMap, CHECK_EXAMPLES } from "./checker.js";
 import { openPlace } from "./place.js";
@@ -42,6 +43,7 @@ const STAGES = {
 export function setupAssistant(state, hooks) {
   S = state; H = hooks;
   log = SS.get("chat", []);
+  S.intake = SS.get("intake", null);
   $("#host-home").insertAdjacentHTML("beforeend", `
     <section class="ast-panel" id="ast-panel" aria-label="Rihla">
       <header class="ast-head">
@@ -84,8 +86,9 @@ function dress(v) {
   if (p.parentElement !== host) host.append(p);
   $("#host-dock").hidden = !["plan", "explore"].includes(v);
   p.classList.remove("open", "peek");
-  if (v === "home") { intent = null; if (!busy) { log = []; actions.clear(); SS.set("chat", log); } }
-  $("#ast-in").placeholder = v === "plan" ? "Change this plan, or ask about it…" : v === "explore" ? "Ask about anything you see…" : v === "talk" ? "Ask a follow-up, or tell me about your trip…" : PH;
+  if (v === "home") { intent = null; if (!busy) { log = []; actions.clear(); SS.set("chat", log); setIntake(null); } }
+  if (v === "ask") { $("#wz").insertBefore($("#wz-ticket"), $("#wz-mini")); if (S.intake) S.intake.on = false; }   // the taps take over
+  $("#ast-in").placeholder = v === "plan" ? "Change this plan, or ask about it…" : v === "explore" ? "Ask about anything you see…" : v === "talk" ? (S.intake?.on ? "Answer in your own words, or tell me more…" : "Ask a follow-up, or tell me about your trip…") : PH;
   setIntent(intent);
   renderLog(); renderLeft();
 }
@@ -120,9 +123,10 @@ function renderChips() {
   if (busy) chips = [];
   else if (view() === "home") chips = intent === "check" ? [...CHECK_EXAMPLES.map(x => ({ label: "Try: " + x.label, text: x.text, mode: "check" }))]
     : intent === "ask" ? ["Is the Louvre Abu Dhabi open on Mondays?", "What should I wear to the Grand Mosque?", "Dubai airport to Abu Dhabi, what's easiest?"].map(t => ({ label: t, text: t, mode: "ask" }))
-    : [{ door: "plan", icon: "map", title: "Plan my trip", label: "A few taps, no typing" },
+    : [{ door: "plan", icon: "map", title: "Plan my trip", label: "Tell me in your own words" },
        { door: "check", icon: "list-checks", title: "Check my itinerary", label: "Closed days, bad timing, long drives" },
        { door: "ask", icon: "message-circle-question", title: "I have a question", label: "Hours, dress codes, getting around" }];
+  else if (view() === "talk" && last?.q) chips = [];              // its options are in the message
   else if (last?.who === "ai" && last.follow?.length && !last.card) chips = last.follow.map(t => (typeof t === "string" ? { label: t, text: t, mode: "ask" } : t));
   else if (view() === "talk" && last?.check) chips = [];
   else chips = A.nudge({ ...ctx, req: S.req }).chips;
@@ -133,7 +137,7 @@ function renderChips() {
   $("#ast-chips").hidden = !chips.length;
   $$("#ast-chips [data-i]").forEach(b => b.addEventListener("click", () => {
     const c = chips[+b.dataset.i];
-    if (c.door === "plan") return H.startTrip();
+    if (c.door === "plan") return openIntake();
     if (c.door) return setIntent(c.door);
     say(c.text, ["edit", "check", "fill"].includes(c.mode) ? c.mode : null);
   }));
@@ -161,6 +165,7 @@ const beside = () => ["plan", "explore"].includes(view());     // the box sits u
 // a message in another language is put into English first: the search and the routing read English; the answer comes back in the traveler's language
 async function say(t, m = null) {
   if (busy) return;
+  if (S.intake?.on && view() === "talk" && !A.looksLikeItinerary(t)) return hear(t);        // K2 reads any language here: no translation first
   if (m === "check" || A.looksLikeItinerary(t) || !A.isForeign(t)) return send(t, m || A.route(t, { planOpen: !!openPlan() }));
   busy = true; $("#ast-send").disabled = true;
   if (beside()) { openDock(true); typing("ask"); } else if (view() === "home") H.working("One moment…", "Rihla is reading your message");
@@ -188,7 +193,12 @@ async function send(text, m, en = null) {
   push({ who: "me", text, mode: m });
   $("#ast-in").value = ""; grow();
   busy = true; $("#ast-send").disabled = true;
-  if (fresh) { try { await tellTrip(en); } finally { busy = false; $("#ast-send").disabled = false; renderChips(); } return; }
+  if (fresh) {                               // a trip: listen, ask what is missing, then plan
+    log.pop(); busy = false;
+    H.fresh(); setIntake(newIntake());
+    return hear(text, en);
+  }
+  if (m === "check") setIntake(null);
   // the answer gets the stage; beside a plan or a map, the conversation opens over the bottom edge
   if (beside() && m !== "check") openDock(true); else if (view() !== "talk") await go("talk");
   renderLog(); renderChips(); typing(m);
@@ -214,19 +224,106 @@ function typing(m) {
   [1200, 9000].forEach((ms, i) => stageTimers.push(setTimeout(() => { const s = $("#ast-typing span"); if (s) s.textContent = STAGES[m][i + 1]; }, ms)));
 }
 
-// one sentence -> K2 reads it -> only what it could not tell is asked -> the plan
-async function tellTrip(text) {
-  H.working("Reading your trip…", "K2 Horizon is turning your words into a plan request");
+// ------------------------------------------------------------------ planning by conversation: listen, ask what matters, then plan
+function setIntake(it) { S.intake = it; SS.set("intake", it); state2ticket(); }
+const state2ticket = () => S.syncWizard?.();
+
+function openIntake(places = null) {
+  if (S.k2 === false || quota.limited) return H.startTrip();          // no AI: the same questions as taps
+  const must = places || [];
+  H.fresh(); for (const id of must) S.req.mustSee.push(id);
+  const it = newIntake(); if (must.length) it.said.push("loves");
+  if (view() === "home") log = [];
+  setIntake(it);
+  push({ who: "ai", text: must.length ? `Good choice. I'll build your trip around ${must.length > 1 ? "these places" : "this place"}. When would you like to go, for how many days, and who's coming?`
+    : "Tell me about your trip in your own words, in any language: when, who's coming, what you love, what worries you. Say as much or as little as you like. I'll ask about anything important that's missing.",
+    q: { id: "open", options: [], taps: true, examples: must.length ? [] : ["Family of four, two kids, five days in January. Theme parks and the beach", "First time here, a week in March, we love food and old towns"] } });
+  (view() === "talk" ? Promise.resolve() : go("talk")).then(() => { renderLog(); renderChips(); $("#ast-in").focus({ preventScroll: true }); });
+}
+
+function questionHTML(q, live) {
+  if (!live) return "";
+  const n = q.options.length;
+  return `<div class="q-opts" ${q.multi ? "data-multi" : ""}>${q.options.map((o, k) => `<button type="button" class="q-opt" data-opt="${k}" aria-pressed="false" style="--i:${k}">${esc(o.label)}</button>`).join("")}
+      ${(q.examples || []).map((x, k) => `<button type="button" class="q-opt ex" data-opt="ex${k}" style="--i:${k}">“${esc(x)}”</button>`).join("")}
+      ${q.multi ? `<button type="button" class="q-opt q-done" data-opt="done" style="--i:${n}" disabled><i data-lucide="check"></i>${esc(q.done || "That's it")}</button>` : ""}</div>
+    <div class="q-foot">${q.taps ? `<button type="button" class="wz-link" data-taps="1"><i data-lucide="list-checks"></i>I'd rather tap through four quick questions</button>`
+      : `<button type="button" class="wz-link" data-plannow="1"><i data-lucide="wand-sparkles"></i>${esc(q.now || "Skip the rest and show me a plan")}</button>`}</div>`;
+}
+
+// free text during the conversation (or the sentence that starts it)
+async function hear(text, en = null) {
+  if (busy) return;
+  text = String(text).trim().slice(0, 1500);
+  const it = S.intake, pending = [...log].reverse().find(m => m.q)?.q;
+  if (A.isForeign(text) || !it.like) it.like = A.isForeign(text) ? text.slice(0, 160) : it.like;
+  push({ who: "me", text, mode: "fill" });
+  $("#ast-in").value = ""; grow();
+  busy = true; $("#ast-send").disabled = true;
+  if (view() !== "talk") await go("talk");
+  renderLog(); renderChips(); typing("fill");
+  let got = [], ready = false, asks = false;
+  const first = !log.some(m => m.q);
   try {
-    const { changes, steps } = parsePreview(await parseWishes(text).catch(e => { if (e.limited) throw e; return parseWishes(text); }), text);   // one retry: K2 is sometimes busy
-    if (!changes.length) throw new Error("nothing to set in that text");
-    H.fresh();
-    applyParsed(changes, steps);
-    H.startTrip(["when", "who", "loves"].filter(q => !steps.includes(q)), changes.map(c => c.text));
+    const asked = pending && pending.id !== "open" ? pending.en : null;
+    const r = await parseWishes(text, asked).catch(e => { if (e.limited) throw e; return parseWishes(text, asked); });     // one retry: K2 is sometimes busy
+    if (it.said.includes("who")) r.party = mergeParty(S.req.party, r.party);
+    const { changes, steps } = parsePreview(r, en || text);
+    ready = r.ready && !first; asks = r.question && !(first && changes.length);
+    if (changes.length) { applyParsed(changes, steps); noteSaid(it, changes); got = recap(changes, S.req); }
   } catch (e) {
+    busy = false; $("#ast-send").disabled = false; typing(null); setIntake(null);
     H.startTrip();
     toast(e.limited ? "Today's AI limit is used up. These four questions do the same job." : "I couldn't read that one. These four questions do the same job.", 4200);
+    return;
   }
+  if (S.intake !== it) { busy = false; $("#ast-send").disabled = false; return; }     // the traveler went elsewhere meanwhile
+  // a question of their own gets its answer first; then back to the trip
+  if (asks && !ready) await doAsk(text, A.isForeign(text) ? await toEnglish(text).catch(() => text) : text);
+  await askNext(got, ready);
+}
+
+async function tapOption(i, b) {
+  const q = log[i]?.q, it = S.intake;
+  if (!q || !it?.on || busy) return;
+  const k = b.dataset.opt;
+  if (k.startsWith("ex")) return hear(q.examples[+k.slice(2)]);
+  const box = b.closest(".q-opts");
+  if (q.multi && k !== "done") {
+    b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"));
+    box.querySelector(".q-done").disabled = !box.querySelector('[aria-pressed="true"]');
+    return;
+  }
+  const picked = q.multi ? [...box.querySelectorAll('[aria-pressed="true"]')].map(x => q.options[+x.dataset.opt]) : [q.options[+k]];
+  push({ who: "me", text: picked.map(o => o.label).join(", "), mode: "fill" });
+  applyOption(S.req, S.data, it, q.id, q.multi ? picked.map(o => o.v) : picked[0].v);
+  H.save();
+  busy = true; renderLog();
+  await askNext([]);
+}
+
+// got: what was just understood, repeated back so the traveler can correct it
+async function askNext(got, ready = false) {
+  const it = S.intake, q = ready ? null : nextQuestion(S.req, S.data, it);
+  setIntake(it);
+  if (!q) return finish();
+  it.asked.push(...q.ids);
+  const lead = got.length ? `Got it: ${got.slice(0, 7).join("; ")}. ` : "";
+  let text = lead + q.text, labels = q.options.map(o => o.label), done = "That's it", now = "Skip the rest and show me a plan";
+  if (it.like && !quota.limited) {
+    const all = [text, done, now, ...labels];
+    [text, done, now, ...labels] = await localize(all, it.like) || await localize(all, it.like, false) || all;
+  }
+  push({ who: "ai", text, q: { id: q.id, en: q.text, multi: q.multi, options: q.options.map((o, k) => ({ v: o.v, label: labels[k] })), done, now } });
+  setIntake(it);
+  busy = false; $("#ast-send").disabled = false; typing(null); renderLog(); renderChips();
+}
+
+function finish() {
+  busy = false; $("#ast-send").disabled = false; typing(null);
+  const it = S.intake; if (it) { it.on = false; setIntake(it); }
+  for (const s of ["when", "who"]) if (!S.req.wz?.done?.includes(s)) (S.req.wz ||= {}).done = [...(S.req.wz.done || []), s];
+  H.build();
 }
 
 async function doAsk(text, en = text) {
@@ -354,14 +451,18 @@ function renderLog() {
       return;
     }
     html.push(`<div class="ast-msg ai${m.offline ? " offline" : ""}" data-i="${i}">${richText(m.text)}
-      ${m.places?.length ? `<div class="ast-places">${m.places.map(placeChip).join("")}</div>${view() === "talk" && !m.offline ? `<button type="button" class="ast-around" data-around="${i}"><i data-lucide="map"></i> Plan a trip with ${m.places.length > 1 ? "these" : "this"}</button>` : ""}` : ""}
+      ${m.places?.length ? `<div class="ast-places">${m.places.map(placeChip).join("")}</div>${view() === "talk" && !m.offline ? `<button type="button" class="ast-around" data-around="${i}"><i data-lucide="${S.intake?.on ? "plus" : "map"}"></i> ${S.intake?.on ? "Add" : "Plan a trip with"} ${m.places.length > 1 ? "these" : "this"}${S.intake?.on ? " to my trip" : ""}</button>` : ""}` : ""}
+      ${m.q ? questionHTML(m.q, i === log.length - 1 && !busy) : ""}
       ${m.card ? cardHTML(m.card, i) : ""}
       ${m.suggest && i === log.length - 1 ? `<div class="act"><button type="button" class="btn btn-ghost btn-sm" data-suggest="${i}"><i data-lucide="${MODES[m.suggest].icon}"></i>${m.suggest === "fill" ? "Fill in my trip from this" : "Change the plan with this"}</button></div>` : ""}
       ${m.note ? `<div class="ast-note"><i data-lucide="shield-check"></i>${esc(m.note)}</div>` : ""}</div>`);
   });
   lg.innerHTML = html.join("");
   const chk = [...log].reverse().find(m => m.check?.itin);
-  $("#talk").classList.toggle("has-map", view() === "talk" && !!chk);
+  const tk = view() === "talk" && !!S.intake?.on;
+  $("#talk").classList.toggle("has-ticket", tk);
+  if (tk && !$("#talk-ticket").contains($("#wz-ticket"))) $("#talk-ticket").append($("#wz-ticket"));
+  $("#talk").classList.toggle("has-map", view() === "talk" && !!chk && !tk);
   if (view() === "talk" && chk) checkMap(S, chk.check, "before");
   if (busy && !log[log.length - 1]?.check) typing(log[log.length - 1]?.mode || "ask");
   icons();
@@ -399,7 +500,10 @@ function onLogClick(e) {
     log[i].card.status = "undone"; save(); renderLog();
     return;
   }
-  if (d.around !== undefined) { for (const id of log[+d.around].places) if (!S.req.mustSee.includes(id)) S.req.mustSee.push(id); H.save(); H.renderPicked("must", "mustSee"); H.startTrip(); return; }
+  if (d.opt !== undefined) return tapOption(+b.closest("[data-i]").dataset.i, b);
+  if (d.plannow) return finish();
+  if (d.taps) { setIntake(null); return H.startTrip(); }
+  if (d.around !== undefined) { for (const id of log[+d.around].places) if (!S.req.mustSee.includes(id)) S.req.mustSee.push(id); H.save(); H.renderPicked("must", "mustSee"); if (S.intake?.on) { state2ticket(); b.disabled = true; toast("Added to your trip."); return; } openIntake(log[+d.around].places); return; }
   if (d.ckv) { const m = b.closest(".ast-msg"); reportView(m, d.ckv); checkMap(S, log[+m.dataset.i].check, d.ckv); return; }
   if (d.ck) { const i = +b.closest("[data-i]")?.dataset.i; reportAction(d.ck, log[i]?.check, S); return; }
   if (d.suggest !== undefined) {

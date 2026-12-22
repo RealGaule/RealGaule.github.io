@@ -8,6 +8,7 @@ import { dayStrip } from "./timeline.js";
 import { openPlace, openRide } from "./place.js";
 import { go, view, openSheet, closeSheet, reduced } from "./stage.js";
 import { travel } from "./scene.js";
+import { basis } from "../engine/intake.js";
 import { narrate, editPlan, guardText, k2Online } from "../k2.js";
 
 let map = null, layers = [], pins = new Map(), ctl3d = null;
@@ -44,6 +45,7 @@ function render(state, plan, fresh) {
       <button type="button" class="pa-trip" id="adjust" title="Change your trip">${req.days} day${req.days > 1 ? "s" : ""} · ${fmtDate(a)} – ${fmtDate(b)} <i data-lucide="pencil"></i></button>
       <h1 id="plan-title">${esc(plan.name)}</h1>
       <p id="plan-intro">${esc(whyText(plan, data, req.prefs))}</p>
+      ${state.intake?.said?.length ? `<p class="pa-told"><span>Built on what you told me</span>${basis(req, data, state.intake).map(x => `<b>${esc(x)}</b>`).join("")}</p>` : ""}
       ${edits ? `<p class="pa-edited"><span class="tag ok"><i data-lucide="pencil"></i> edited and re-checked</span> <button class="icon-btn no-print" id="undo-edits"><i data-lucide="undo-2"></i> Undo all edits</button></p>` : ""}
       <div class="pa-act no-print">
         ${others > 0 ? `<button class="btn btn-gold btn-sm" id="others"><i data-lucide="shuffle"></i> Show me another way</button>` : ""}

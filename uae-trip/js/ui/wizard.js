@@ -37,7 +37,7 @@ export function setupWizard(state, hooks) {
   S = state; H = hooks;
   S.req.wz = S.req.wz || {};
   $("#wz-prog").addEventListener("click", e => { const b = e.target.closest("[data-wz-go]"); if (b) show(b.dataset.wzGo); });
-  $("#wz-ticket").addEventListener("click", e => { const b = e.target.closest("[data-wz-go]"); if (b) { flow = null; show(b.dataset.wzGo); } });
+  $("#wz-ticket").addEventListener("click", e => { const b = e.target.closest("[data-wz-go]"); if (!b) return; flow = null; if (view() === "ask") show(b.dataset.wzGo); else go("ask", { run: () => show(b.dataset.wzGo, { instant: true }) }); });
   $("#wz-when").addEventListener("click", e => {
     const b = e.target.closest("[data-where]");
     if (!b) return;
@@ -139,7 +139,7 @@ export function startPreset(k) {
 
 // K2's reading of a trip description, as a list of changes (shared with the assistant)
 export const tripLine = r => { const t = W.reviewTokens(r, S.data); return [t.days + (W.whereText(r) ? ` in ${W.whereText(r)}` : ""), t.dates, t.party, [...t.musts, ...t.loves].slice(0, 2).join(", "), t.tier.toLowerCase()].filter(Boolean); };
-export const parsePreview = (r, text = "") => ({ changes: [...whereChange(text), ...k2Changes(r)], steps: W.stepsFromParse(r) });
+export const parsePreview = (r, text = "") => ({ changes: [...whereChange(text, r), ...k2Changes(r)], steps: W.stepsFromParse(r) });
 export function applyParsed(changes, steps) {
   applyK2(changes);
   const q = R();
@@ -149,7 +149,7 @@ export function applyParsed(changes, steps) {
   return W.firstOpen(q);
 }
 
-const whereChange = text => { const v = W.whereFrom(text); return v.length ? [{ kind: "where", v, text: `staying in ${W.whereText({ where: v })}` }] : []; };
+const whereChange = (text, r) => { const v = W.whereFrom(text).length ? W.whereFrom(text) : r.where || []; return v.length ? [{ kind: "where", v, text: `staying in ${W.whereText({ where: v })}` }] : []; };
 function k2Changes(r) {
   const changes = [];
   const lab = id => W.LOVE_LABEL[id] || DIMENSIONS.find(d => d.id === id)?.label || id;
@@ -160,6 +160,7 @@ function k2Changes(r) {
   const apts = (S.data.transport?.airports || []).map(a => a.code);
   if (r.airport_in && apts.includes(r.airport_in)) changes.push({ kind: "arr", v: r.airport_in, text: `landing at ${r.airport_in}` });
   if (r.airport_out && apts.includes(r.airport_out)) changes.push({ kind: "dep", v: r.airport_out, text: `leaving from ${r.airport_out}` });
+  if (r.arrive_time || r.depart_time) changes.push({ kind: "times", v: [r.arrive_time, r.depart_time], text: [r.arrive_time ? `land in the ${r.arrive_time}` : "", r.depart_time ? `leave in the ${r.depart_time}` : ""].filter(Boolean).join(", ") });
   if (["relaxed", "balanced", "packed"].includes(r.pace)) changes.push({ kind: "pace", v: r.pace, text: `${r.pace} pace` });
   if (r.party) changes.push({ kind: "party", v: r.party, text: [r.party.adults ? `${r.party.adults} adults` : "", r.party.children ? `${r.party.children} children` : "", r.party.seniors ? `${r.party.seniors} seniors` : "", r.party.wheelchair ? "wheelchair" : ""].filter(Boolean).join(", ") || "travelers" });
   if (r.car !== null && r.car !== undefined) changes.push({ kind: "car", v: !!r.car, text: r.car ? "rent a car" : "no car" });
@@ -180,6 +181,7 @@ function applyK2(changes) {
     if (c.kind === "start") q.start = c.v;
     if (c.kind === "arr") { q.arrive.airport = c.v; if (!changes.some(x => x.kind === "dep")) q.depart.airport = c.v; }
     if (c.kind === "dep") q.depart.airport = c.v;
+    if (c.kind === "times") { if (c.v[0]) q.arrive.time = c.v[0]; if (c.v[1]) q.depart.time = c.v[1]; }
     if (c.kind === "pace") q.pace = c.v;
     if (c.kind === "party") { for (const k of ["adults", "children", "seniors"]) if (Number.isInteger(c.v[k])) q.party[k] = Math.max(0, Math.min(9, c.v[k])); if (c.v.wheelchair) q.party.wheelchair = true; }
     if (c.kind === "car") q.car = c.v;
@@ -486,16 +488,16 @@ function updateTicket(force = false) {
   if (!S?.data) return;
   const r = R(), t = W.reviewTokens(r, S.data);
   $("#tk-route").innerHTML = `${esc(r.arrive.airport)}<span class="pl">${SVG.plane}</span>${esc(r.depart.airport)}`;
-  const loves = W.lovedIds(r);
+  const loves = W.lovedIds(r), it = S.intake, un = k => !!it?.on && !it.said.includes(k);   // in a conversation, defaults are not shown as answers
   const rows = [
-    ["when", "When", `${t.dates} · ${t.days}`],
-    ["who", "Who", `${t.party}${r.party.wheelchair ? " · step-free" : ""}`],
+    ["when", "When", [un("start") ? "" : t.dates, un("days") ? "" : t.days].filter(Boolean).join(" · ") + (W.whereText(r) ? ` · ${W.whereText(r)}` : "")],
+    ["who", "Who", un("who") ? "" : `${t.party}${r.party.wheelchair ? " · step-free" : ""}`],
     ["loves", "Loves", loves.length ? loves.map(id => (W.level(r, id) === "must" ? "★ " : "") + W.LOVE_LABEL[id]).join(", ") : ""],
     ["style", "Style", W.isDone(r, "style") || r.wz?.style && Object.keys(r.wz.style).length ? W.styleWords(r).map(x => x.t).join(" · ") : ""],
-    ["budget", "Budget", `${t.tier} · ${r.car ? "rental car" : "metro & taxi"}${r.vegetarian ? " · vegetarian" : ""}`],
+    ["budget", "Budget", un("budget") && un("car") ? "" : `${t.tier} · ${r.car ? "rental car" : "metro & taxi"}${r.vegetarian ? " · vegetarian" : ""}`],
     ["must", "Must-see", t.places.length ? (t.places.slice(0, 3).join(", ") + (t.places.length > 3 ? ` +${t.places.length - 3}` : "")) : ""],
   ];
-  const PH = { loves: "What do you love?", style: "Your travel style", must: "Anything unmissable?" };
+  const PH = { when: "When, how long?", who: "Who's coming?", budget: "Hotels and transport", loves: "What do you love?", style: "Your travel style", must: "Anything unmissable?" };
   $("#tk-rows").innerHTML = rows.map(([s, k, v]) => {
     const changed = prevRows[s] !== undefined && prevRows[s] !== v;
     return `<button type="button" class="tk-row ${W.isDone(r, s) ? "done" : ""} ${s === cur ? "cur" : ""} ${changed ? "flash" : ""}" data-wz-go="${s}">

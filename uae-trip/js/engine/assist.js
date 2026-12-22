@@ -57,7 +57,8 @@ export function route(text, ctx = {}) {
   const signs = tripSigns(t);
   if (command && /\b(plan|set|fill|build)\b/.test(t) && signs >= 1) return "fill";
   if (!question && signs >= 2) return "fill";
-  if (!question && signs >= 1 && t.split(/\s+/).length >= 8) return "fill";
+  if (!question && signs >= 1 && (!ctx.planOpen || t.split(/\s+/).length >= 8)) return "fill";
+  if (!ctx.planOpen && question && signs >= 2 && /\b(itinerary|plan|trip|route)\b/.test(t) && /\d+[- ](days?|nights?)|\b(a|one|two) weeks?\b/.test(t)) return "fill";
   return "ask";
 }
 
