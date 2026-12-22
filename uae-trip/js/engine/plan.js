@@ -358,7 +358,15 @@ const CITY_ZONES = {
   fujairah: ["fuj-coast"], shjeast: ["shj-east"], hatta: ["dxb-hatta"], desert: ["dxb-desert"], ajman: ["ajm-city"],
 };
 
+const CITY_NAME = { dubai: "Dubai", abudhabi: "Abu Dhabi", alain: "Al Ain", sharjah: "Sharjah", rak: "Ras Al Khaimah", fujairah: "the east coast", hatta: "Hatta" };
 function skeletonTemplates(N, pr, req = {}) {
+  const T = allTemplates(N, pr, req), where = (req.where || []).filter(c => CITY_NAME[c]);
+  if (req.stayZone || !where.length || where.length > N) return T;
+  // the traveler said where: sleep there and nowhere else (day trips may still go further out)
+  const exact = T.filter(t => t.parts.length === where.length && t.parts.every(([c]) => where.includes(c)));
+  return exact.length ? exact : [{ key: "asked", name: where.length > 1 ? where.map(c => CITY_NAME[c]).join(" & ") : `Based in ${CITY_NAME[where[0]]}`, parts: where.map(c => [c, "share"]) }];
+}
+function allTemplates(N, pr, req) {
   const T = [];
   // a hotel's guest (white-label link): every night at that hotel's area; day trips still go further out
   if (req.stayZone) return [{ key: "hotel", name: req.stayName ? `From ${req.stayName}` : "From your hotel", parts: [["hotel", N]] }];
@@ -618,7 +626,8 @@ export function planOne(data, req, key) {
   const [tk, vk] = key.split(":");
   const ctx = makeContext(data, req);
   const pool = data.pois.filter(p => eligible(p, req, ctx) || req.pins?.[p.id] !== undefined);
-  const t = skeletonTemplates(Math.max(1, req.days - 1), prefsOf(req), req).find(x => x.key === tk);
+  const n1 = Math.max(1, req.days - 1);
+  const t = [...skeletonTemplates(n1, prefsOf(req), req), ...allTemplates(n1, prefsOf(req), req)].find(x => x.key === tk);
   if (!t) return null;
   const p = buildPlan(data, req, ctx, data.geo, t, VARIANTS[vk] || VARIANTS.classic, pool);
   if (p) p.rank = 1;
@@ -639,6 +648,7 @@ export function plan(data, req, { k = 4 } = {}) {
     (p.scores.rejected ? rejected : all).push(p);
     if (p.scores.rejected) all.push(p);
   }
+  if (!all.length && req.where?.length) return plan(data, { ...req, where: null }, { k });
   const plans = selectDiverse(all, k);
   plans.forEach((p, i) => (p.rank = i + 1));
   return { plans, rejected: rejected.map(p => ({ key: p.key, name: p.name, why: p.scores.rejected })), context: ctx, candidates: all.length };

@@ -1,16 +1,19 @@
-// Rihla — the assistant: a bubble in the corner that opens a chat panel.
+// Rihla — the one box. It sits in the middle of the first screen, moves aside when there is an answer, and stays at hand for changes.
 // It answers questions from Rihla's checked records (K2 Horizon writes the words; times and prices it adds are checked
-// against the records), fills in the planner from a sentence, and changes the open plan. Anything that changes the trip
-// is shown as a card first and needs a tap; every applied change can be undone.
-import { $, $$, esc, icons, toast, EMIRATE, CAT_ICON } from "../util.js";
+// against the records), sets up a trip from a sentence, checks a pasted itinerary, and changes the open plan. A change to an
+// existing plan is shown as a card first and needs a tap; every applied change can be undone.
+import { $, $$, esc, icons, toast, CAT_ICON } from "../util.js";
 import * as A from "../engine/assist.js";
 import { askK2, parseWishes, quota } from "../k2.js";
-import { parsePreview, applyParsed, show as showWizard, current as wizardScreen } from "./wizard.js";
+import { parsePreview, applyParsed, current as wizardScreen } from "./wizard.js";
 import { proposeEdit, applyEdit, undoEdit } from "./detail.js";
-import { runCheck, checkReport, previewReport, reportView, traceHTML, reportAction, CHECK_EXAMPLES } from "./checker.js";
+import { runCheck, checkReport, previewReport, reportView, traceHTML, reportAction, checkMap, CHECK_EXAMPLES } from "./checker.js";
+import { openPlace } from "./place.js";
+import { go, view, reduced, fromHash } from "./stage.js";
 
-let S, H;                       // app state; hooks { go, restoreReq, renderPicked, save }
-let mode = "ask", manual = false, busy = false;
+let S, H;                       // app state; hooks { startTrip, build, working, restoreReq, renderPicked, save }
+let busy = false;
+let intent = null;              // on the first screen: null (three doors), "check" (paste box) or "ask" (question box)
 let log = [];                   // [{ who: "me" | "ai", text, places?, note?, card?, follow? }]
 const actions = new Map();      // message index -> { apply, undo } (live for this page only)
 const SS = {
@@ -19,20 +22,15 @@ const SS = {
 };
 const STAR = "M32 4l7.4 10.6L52 12l-2.6 12.6L60 32l-10.6 7.4L52 52l-12.6-2.6L32 60l-7.4-10.6L12 52l2.6-12.6L4 32l10.6-7.4L12 12l12.6 2.6z";
 const star = cls => `<svg class="${cls}" viewBox="0 0 64 64" aria-hidden="true"><path d="${STAR}"/></svg>`;
-const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-const phone = () => matchMedia("(max-width: 640px)").matches;
 const MODES = {
   ask: { icon: "message-circle-question", label: "Ask", ph: "Ask about your UAE trip…" },
   fill: { icon: "wand-sparkles", label: "Fill my trip", ph: "Describe your trip…" },
   edit: { icon: "pencil-line", label: "Change plan", ph: "What should change?" },
   check: { icon: "list-checks", label: "Check", ph: "Paste an itinerary…" },
 };
-const PH = "Describe your trip, paste an itinerary to check, or ask a question…";
-const FILL_EXAMPLES = [
-  { label: "Honeymoon in January", mode: "fill", text: "Honeymoon, 6 days in late January, flying into Abu Dhabi. We love beaches and good food, no early mornings, mid budget." },
-  { label: "Family with two kids", mode: "fill", text: "Family of four with two kids (6 and 9), 5 days in Dubai in February. Theme parks and the beach, nothing too late, no alcohol." },
-  { label: "Solo, culture and food", mode: "fill", text: "Solo, 4 days in March, into culture and food: old souks, museums, the Grand Mosque. On a budget, happy with the metro." },
-];
+const PH = "Describe your trip, paste an itinerary, or ask…";
+const PH_FOR = { check: "Paste an itinerary here: from a chatbot, a blog, a friend…", ask: "Ask anything about visiting the UAE…" };
+const TRIP_EXAMPLE = { label: "Family of four, five days in January", mode: "fill", text: "Family of four with two kids (6 and 9), 5 days in Dubai in January. Theme parks and the beach, nothing too late, no alcohol." };
 const STAGES = {
   ask: ["Looking through Rihla's checked places…", "K2 Horizon is writing an answer…", "Still thinking, nearly there…"],
   fill: ["K2 Horizon is reading your trip…", "Matching it to the planner's questions…", "Still reading, nearly there…"],
@@ -44,175 +42,100 @@ const STAGES = {
 export function setupAssistant(state, hooks) {
   S = state; H = hooks;
   log = SS.get("chat", []);
-  document.body.insertAdjacentHTML("beforeend", `
-    <button type="button" class="ast-fab" id="ast-fab" aria-expanded="false" aria-controls="ast-panel" aria-label="Open the Rihla assistant">
-      ${star("star")}<span class="k2">K2</span><span class="dot" hidden></span></button>
-    <div class="ast-tease" id="ast-tease" hidden>
-      <button type="button" class="x" id="ast-tease-x" aria-label="Dismiss">×</button>
-      <button type="button" class="body" id="ast-tease-go"><b>Rihla assistant</b><span id="ast-tease-txt"></span></button>
-    </div>
-    <div class="ast-scrim" id="ast-scrim" hidden></div>`);
-  const host = $("#composer-host");
-  (host || document.body).insertAdjacentHTML("beforeend", `
-    <section class="ast-panel${host ? " inline" : ""}" id="ast-panel" aria-labelledby="ast-title" ${host ? "" : "hidden"}>
+  $("#host-home").insertAdjacentHTML("beforeend", `
+    <section class="ast-panel" id="ast-panel" aria-label="Rihla">
       <header class="ast-head">
-        <span class="ast-ava">${star("")}</span>
-        <div class="ast-title"><b id="ast-title">Rihla assistant</b><span>K2 Horizon · checked data</span></div>
+        <span class="ast-ava">${star("")}</span><b>Rihla</b>
         <span class="ast-left" id="ast-left" title="AI requests left today from your connection"></span>
-        <button type="button" class="ast-icon" id="ast-new" aria-label="Start a new conversation" title="New conversation"><i data-lucide="rotate-ccw"></i></button>
-        <button type="button" class="ast-icon" id="ast-close" aria-label="Close the assistant" title="Close"><i data-lucide="x"></i></button>
+        <button type="button" class="ast-icon" id="ast-close" aria-label="Close the conversation" title="Close"><i data-lucide="chevron-down"></i></button>
       </header>
       <div class="ast-log" id="ast-log" aria-live="polite"></div>
       <div class="ast-chips" id="ast-chips"></div>
       <form class="ast-form" id="ast-form">
-        <label class="sr-only" for="ast-in">Message to the assistant</label>
+        <button type="button" class="ast-back" id="ast-back" aria-label="Back to the three choices" hidden><i data-lucide="arrow-left"></i></button>
+        <label class="sr-only" for="ast-in">Tell Rihla what you need</label>
         <textarea id="ast-in" rows="1" maxlength="12000"></textarea>
         <button type="submit" class="ast-send" id="ast-send" aria-label="Send"><i data-lucide="arrow-up"></i></button>
       </form>
-      <div class="ast-foot">K2 can be wrong. Hours and prices come from Rihla's checked data; changes need your OK. <a href="privacy.html" target="_blank" rel="noopener">Privacy</a></div>
+      <div class="ast-foot">K2 can be wrong. Hours and prices come from Rihla's checked data. <a href="privacy.html" target="_blank" rel="noopener">Privacy</a></div>
     </section>`);
-  $("#ast-fab").addEventListener("click", () => (isOpen() ? close() : open()));
-  $("#ast-close").addEventListener("click", () => close());
-  $("#ast-scrim").addEventListener("click", () => close());
-  $("#ast-new").addEventListener("click", () => { log = []; actions.clear(); SS.set("chat", log); renderLog(); renderChips(); $("#ast-in").focus(); });
-  $("#ast-tease-x").addEventListener("click", e => { e.stopPropagation(); hideTease(); });
-  $("#ast-tease-go").addEventListener("click", () => open());
-  $("#ast-panel").addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); close(); } });
+  $("#ast-close").addEventListener("click", () => openDock(false));
+  $("#ast-back").addEventListener("click", () => setIntent(null));
+  $("#ast-panel").addEventListener("keydown", e => { if (e.key === "Escape") { if (docked()) openDock(false); else if (view() === "home") setIntent(null); } });
   const input = $("#ast-in");
   input.placeholder = PH;
   input.addEventListener("input", () => grow());
+  input.addEventListener("focus", () => { if (docked() && !busy) { $("#ast-panel").classList.add("peek"); renderChips(); } });
   input.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
+  document.addEventListener("pointerdown", e => { if (docked() && !e.target.closest("#ast-panel")) $("#ast-panel").classList.remove("peek"); });
   $("#ast-form").addEventListener("submit", e => { e.preventDefault(); submit(); });
   $("#ast-log").addEventListener("click", onLogClick);
   window.addEventListener("rihla-k2-quota", renderLeft);
-  window.addEventListener("rihla-open-assistant", e => { open(); const t = $("#ast-in"); if (e.detail?.hint) t.placeholder = e.detail.hint; t.focus(); t.addEventListener("blur", () => (t.placeholder = PH), { once: true }); });
-  const lift = () => requestAnimationFrame(placeFab);
-  addEventListener("scroll", lift, { passive: true }); addEventListener("resize", lift);
-  placeFab();
-  scheduleTease();
-  if ($("#ast-panel").classList.contains("inline")) {
-    renderLog(); renderChips(); renderLeft();
-    // the bubble is only a shortcut: hide it while the box itself is on screen
-    new IntersectionObserver(es => document.documentElement.classList.toggle("composer-visible", es.some(e => e.isIntersecting) && !isOpen()), { threshold: 0.25 }).observe($("#composer-host"));
-  }
-  icons();
+  window.addEventListener("rihla-view", e => dress(e.detail.view));
+  dress(fromHash()[0]);                  // a reload keeps the conversation
 }
+export const hasLog = () => log.length > 0;
 
-export const isOpen = () => { const p = $("#ast-panel"); return p.classList.contains("inline") ? p.classList.contains("floating") : !p.hidden; };
-const inView = el => { const r = el.getBoundingClientRect(); return r.top < innerHeight * 0.8 && r.bottom > innerHeight * 0.25; };
-// The bubble: if the conversation is on screen, just focus it; otherwise float the same panel over the page.
-function open() {
-  const p = $("#ast-panel");
-  if (p.classList.contains("inline") && !p.classList.contains("floating") && inView(p)) { $("#ast-in").focus(); hideTease(true); return; }
-  if (p.classList.contains("inline")) { p.classList.add("floating"); $("#composer-host")?.classList.add("away"); }
-  hideTease(true);
-  SS.set("astOpened", true);
-  $(".ast-fab .dot").hidden = true;
-  p.hidden = false; p.classList.remove("out"); if (!reduced()) { p.classList.remove("in"); void p.offsetWidth; p.classList.add("in"); }
-  $("#ast-fab").setAttribute("aria-expanded", "true");
-  $("#ast-fab").setAttribute("aria-label", "Close the Rihla assistant");
-  document.documentElement.classList.add("ast-open");
-  $("#ast-scrim").hidden = !phone();
-  renderLog(); renderChips(); renderLeft();
-  if (matchMedia("(pointer: fine)").matches) $("#ast-in").focus({ preventScroll: true });
+// ------------------------------------------------------------------ where the box is
+const HOST = { home: "host-home", talk: "host-talk", plan: "host-dock", explore: "host-dock" };
+const docked = () => $("#ast-panel").parentElement.id === "host-dock";
+function dress(v) {
+  const p = $("#ast-panel"), host = $("#" + (HOST[v] || "host-dock"));
+  if (p.parentElement !== host) host.append(p);
+  $("#host-dock").hidden = !["plan", "explore"].includes(v);
+  p.classList.remove("open", "peek");
+  if (v === "home") { intent = null; if (!busy) { log = []; actions.clear(); SS.set("chat", log); } }
+  $("#ast-in").placeholder = v === "plan" ? "Change this plan, or ask about it…" : v === "explore" ? "Ask about anything you see…" : v === "talk" ? "Ask a follow-up, or tell me about your trip…" : PH;
+  setIntent(intent);
+  renderLog(); renderLeft();
 }
-function close() {
-  const p = $("#ast-panel");
-  const done = () => { if (p.classList.contains("inline")) { p.classList.remove("floating", "in"); $("#composer-host")?.classList.remove("away"); } else p.hidden = true; p.classList.remove("out"); renderLog(); };
-  if (reduced()) done(); else { p.classList.add("out"); setTimeout(done, 170); }
-  $("#ast-fab").setAttribute("aria-expanded", "false");
-  $("#ast-fab").setAttribute("aria-label", "Open the Rihla assistant");
-  document.documentElement.classList.remove("ast-open");
-  $("#ast-scrim").hidden = true;
-  $("#ast-fab").focus({ preventScroll: true });
-}
+function openDock(on) { $("#ast-panel").classList.toggle("open", on); $("#ast-panel").classList.remove("peek"); if (on) { renderLog(); renderLeft(); } }
+export const isOpen = () => docked() && $("#ast-panel").classList.contains("open");
 
-// keep the bubble above the phone's sticky "Next" bar
-function placeFab() {
-  const nav = $("#wz-nav");
-  let lift = 0;
-  if (phone() && nav && !nav.hidden && nav.offsetParent) {
-    const r = nav.getBoundingClientRect();
-    if (r.top < innerHeight && r.bottom >= innerHeight - 4) lift = Math.round(r.height + 6);
-  }
-  document.documentElement.style.setProperty("--ast-lift", lift + "px");
-}
-
-// ------------------------------------------------------------------ teaser (once per visit)
-let teaseTimer = null, teaseTries = 0;
-function scheduleTease() {
-  if (SS.get("astTease", false) || SS.get("astOpened", false)) return;
-  teaseTimer = setTimeout(tryTease, 8000);
-}
-function tryTease() {
-  const k2box = $("#wz-k2");
-  const busyElsewhere = document.hidden || isOpen() || inView($("#ast-panel")) || (k2box && !k2box.hidden) || !document.documentElement.classList.contains("k2-on");
-  if (busyElsewhere) { if (++teaseTries < 4) teaseTimer = setTimeout(tryTease, 7000); return; }
-  const n = A.nudge({ ...context(), req: S.req });
-  $("#ast-tease-txt").textContent = n.tease;
-  $("#ast-tease").hidden = false;
-  SS.set("astTease", true);
-  teaseTimer = setTimeout(() => hideTease(), 16000);
-}
-function hideTease(opened = false) {
-  clearTimeout(teaseTimer);
-  const t = $("#ast-tease");
-  if (!t.hidden && !opened) $(".ast-fab .dot").hidden = false;
-  t.hidden = true;
-  SS.set("astTease", true);
+// the first screen narrows down: three doors -> one box with examples
+function setIntent(k) {
+  intent = view() === "home" ? k : null;
+  $("#ast-panel").dataset.intent = intent || "";
+  $("#ast-back").hidden = !intent;
+  if (view() === "home") $("#ast-in").placeholder = PH_FOR[intent] || PH;
+  renderChips(); grow();
+  if (intent) $("#ast-in").focus({ preventScroll: true });
 }
 
 // ------------------------------------------------------------------ context
 function openPlan() {
-  if (!S.openPlan || $("#detail")?.hidden) return null;
-  return S.result?.plans.find(p => p.key === S.openPlan.key) || S.openPlan;
+  return view() === "plan" && S.openPlan ? S.result?.plans.find(p => p.key === S.openPlan.key) || S.openPlan : null;
 }
 function context() {
-  const plan = openPlan();
-  let where = "top";
-  if (plan) where = "plan";
-  else {
-    let best = null, area = 0;
-    for (const id of ["planner", "explore", "gallery", "globe", "transit", "how"]) {
-      const s = document.getElementById(id); if (!s) continue;
-      const r = s.getBoundingClientRect();
-      const a = Math.max(0, Math.min(innerHeight, r.bottom) - Math.max(0, r.top));
-      if (a > area) { area = a; best = id; }
-    }
-    if (best && area > innerHeight * 0.3) where = best;
-    if (where === "planner") where = !$("#step3").hidden && S.result ? "results" : "wizard:" + wizardScreen();
-  }
-  return { where, plan, plans: where === "results" ? S.result?.plans : null };
+  const v = view(), sub = document.querySelector(".v-explore")?.dataset.sub;
+  const where = v === "plan" ? "plan" : v === "ask" ? "wizard:" + wizardScreen() : v === "explore" ? { flights: "globe", transport: "transit", views: "gallery" }[sub] || "explore" : "top";
+  return { where, plan: openPlan(), plans: v === "plan" ? S.result?.plans : null };
 }
 
 // ------------------------------------------------------------------ modes and chips
-function setMode(m) {
-  if (m === "edit" && !openPlan()) m = "ask";
-  mode = m;
-}
-
 function renderChips() {
   const last = log[log.length - 1];
   const ctx = context();
-  let chips;
+  let chips = [];
   if (busy) chips = [];
+  else if (view() === "home") chips = intent === "check" ? [...CHECK_EXAMPLES.map(x => ({ label: "Try: " + x.label, text: x.text, mode: "check" }))]
+    : intent === "ask" ? ["Is the Louvre Abu Dhabi open on Mondays?", "What should I wear to the Grand Mosque?", "Dubai airport to Abu Dhabi, what's easiest?"].map(t => ({ label: t, text: t, mode: "ask" }))
+    : [{ door: "plan", icon: "map", title: "Plan my trip", label: "A few taps, no typing" },
+       { door: "check", icon: "list-checks", title: "Check my itinerary", label: "Closed days, bad timing, long drives" },
+       { door: "ask", icon: "message-circle-question", title: "I have a question", label: "Hours, dress codes, getting around" }];
   else if (last?.who === "ai" && last.follow?.length && !last.card) chips = last.follow.map(t => (typeof t === "string" ? { label: t, text: t, mode: "ask" } : t));
-  else if (!log.length && (ctx.where === "top" || ctx.where.startsWith("wizard"))) chips = [
-    { title: "Plan a trip", label: "Family of four, five days in January", text: FILL_EXAMPLES[1].text.replace("February", "January"), mode: "fill" },
-    { title: "Check an itinerary", label: "Ras Al Khaimah at New Year, from a chatbot", text: CHECK_EXAMPLES[1].text, mode: "check" },
-    { title: "Ask a question", label: "Is the Louvre Abu Dhabi open on Mondays?", text: "Is the Louvre Abu Dhabi open on Mondays?", mode: "ask" }];
+  else if (view() === "talk" && last?.check) chips = [];
   else chips = A.nudge({ ...ctx, req: S.req }).chips;
-  chips = chips.filter(c => (c.mode !== "edit" || ctx.plan) && c.text);   // the box itself takes a sentence: no "plan from one sentence" chip
-  $("#ast-chips").innerHTML = chips.map((c, i) => `<button type="button" class="ast-chip ${c.mode}${c.title ? " start" : ""}" data-i="${i}">${c.mode !== "ask" || c.title ? `<i data-lucide="${MODES[c.mode].icon}"></i>` : ""}${c.title ? `<span><b>${esc(c.title)}</b>${esc(c.label)}</span>` : esc(c.label)}</button>`).join("");
+  chips = chips.filter(c => c.door || ((c.mode !== "edit" || ctx.plan) && c.text));
+  $("#ast-chips").innerHTML = chips.map((c, i) => c.door
+    ? `<button type="button" class="door3" data-i="${i}" data-door="${c.door}" style="--i:${i}"><span class="ic"><i data-lucide="${c.icon}"></i></span><b>${esc(c.title)}</b><span>${esc(c.label)}</span></button>`
+    : `<button type="button" class="ast-chip ${c.mode}" data-i="${i}" style="--i:${i}">${c.mode !== "ask" ? `<i data-lucide="${MODES[c.mode].icon}"></i>` : ""}${esc(c.label)}</button>`).join("");
   $("#ast-chips").hidden = !chips.length;
   $$("#ast-chips [data-i]").forEach(b => b.addEventListener("click", () => {
     const c = chips[+b.dataset.i];
-    if (c.text) return send(c.text, c.mode === "edit" || c.mode === "check" || c.mode === "fill" ? c.mode : A.route(c.text, { planOpen: !!openPlan() }));
-    // "Plan from one sentence": the assistant asks for the sentence (no K2 call) and offers two examples
-    push({ who: "ai", text: "Tell me about your trip in a sentence or two: when, who's coming, what you love and your budget. I'll fill in the planner's questions and show you what I understood before anything changes.",
-      follow: FILL_EXAMPLES });
-    renderLog(); renderChips();
-    if (matchMedia("(pointer: fine)").matches) $("#ast-in").focus();
+    if (c.door === "plan") return H.startTrip();
+    if (c.door) return setIntent(c.door);
+    send(c.text, ["edit", "check", "fill"].includes(c.mode) ? c.mode : A.route(c.text, { planOpen: !!openPlan() }));
   }));
   icons();
 }
@@ -231,7 +154,8 @@ function renderLeft() {
 function grow() { const t = $("#ast-in"); t.style.height = "auto"; t.style.height = Math.min(120, t.scrollHeight + 2) + "px"; }
 function submit() {
   const t = $("#ast-in").value.trim();
-  if (t) send(t, A.route(t, { planOpen: !!openPlan() }));
+  if (!t) return;
+  send(t, intent === "check" ? "check" : A.route(t, { planOpen: !!openPlan() }));
 }
 function push(m) { log.push(m); if (log.length > 40) { log = log.slice(-40); actions.clear(); } SS.set("chat", log); return log.length - 1; }
 function save() { SS.set("chat", log); }
@@ -245,9 +169,15 @@ async function send(text, m) {
   if (m === "edit" && !openPlan()) m = "ask";
   text = String(text).trim().slice(0, m === "check" ? 12000 : 600);
   if (!text) return;
+  // a trip told on the first screen, or in a conversation without a plan, is set up straight away
+  const fresh = m === "fill" && !docked();
+  if (view() === "home") log = [];
   push({ who: "me", text, mode: m });
-  $("#ast-in").value = ""; grow(); manual = false;
+  $("#ast-in").value = ""; grow();
   busy = true; $("#ast-send").disabled = true;
+  if (fresh) { try { await tellTrip(text); } finally { busy = false; $("#ast-send").disabled = false; renderChips(); } return; }
+  // the answer gets the stage; beside a plan or a map, the conversation opens over the bottom edge
+  if (docked() && m !== "check") openDock(true); else if (view() !== "talk") await go("talk");
   renderLog(); renderChips(); typing(m);
   try {
     if (m === "fill") await doFill(text);
@@ -269,6 +199,21 @@ function typing(m) {
   lg.insertAdjacentHTML("beforeend", `<div class="ast-typing" id="ast-typing" role="status">${star("spin")}<span>${STAGES[m][0]}</span></div>`);
   scrollLog();
   [1200, 9000].forEach((ms, i) => stageTimers.push(setTimeout(() => { const s = $("#ast-typing span"); if (s) s.textContent = STAGES[m][i + 1]; }, ms)));
+}
+
+// one sentence -> K2 reads it -> only what it could not tell is asked -> the plan
+async function tellTrip(text) {
+  H.working("Reading your trip…", "K2 Horizon is turning your words into a plan request");
+  try {
+    const { changes, steps } = parsePreview(await parseWishes(text).catch(e => { if (e.limited) throw e; return parseWishes(text); }), text);   // one retry: K2 is sometimes busy
+    if (!changes.length) throw new Error("nothing to set in that text");
+    H.fresh();
+    applyParsed(changes, steps);
+    H.startTrip(["when", "who", "loves"].filter(q => !steps.includes(q)), changes.map(c => c.text));
+  } catch (e) {
+    H.startTrip();
+    toast(e.limited ? "Today's AI limit is used up. These four questions do the same job." : "I couldn't read that one. These four questions do the same job.", 4200);
+  }
 }
 
 async function doAsk(text) {
@@ -295,26 +240,21 @@ async function doAsk(text) {
 async function doFill(text, i0 = null) {
   try {
     const r = await parseWishes(text);
-    const { changes, steps } = parsePreview(r);
+    const { changes, steps } = parsePreview(r, text);
     if (!changes.length) { push({ who: "ai", text: `${r.summary ? r.summary + " " : ""}I couldn't find anything to set from that. Try adding dates, who's coming or what you love.` }); return; }
-    const i = push({ who: "ai", text: r.summary || "Here's what I understood:", card: { kind: "fill", title: "Fill in your trip", items: changes.map(c => c.text), steps: steps.length, status: "proposed" } });
+    const i = push({ who: "ai", text: r.summary || "Here's what I understood:", card: { kind: "fill", title: "Plan again with this", items: changes.map(c => c.text), steps: steps.length, status: "proposed" } });
     actions.set(i, {
       apply() {
         const before = structuredClone(S.req);
-        const to = applyParsed(changes, steps);
-        H.go(1, false); showWizard(to, { instant: true });
-        if (phone()) close();
-        // after the chat re-renders: scrolling the chat log would cancel a smooth page scroll already under way
-        setTimeout(() => $("#planner").scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" }), 90);
-        toast(to === "review" ? "Your trip is filled in. Check it and build your plans." : `Filled in ${steps.length} of 6 questions. A few quick ones left.`, 3600);
-        return () => { H.restoreReq(before); showWizard(W_SCREEN(), { instant: true }); toast("Undone. Your earlier answers are back."); };
+        applyParsed(changes, steps);
+        setTimeout(() => H.build(), 60);
+        return () => { H.restoreReq(before); H.build(); toast("Undone. Your earlier trip is back."); };
       },
     });
   } catch (e) {
-    push({ who: "ai", text: e.limited ? "Today's AI limit for your connection is used up. The six questions in the planner take about a minute without it." : `K2 couldn't read that right now (${e.message}). The six questions in the planner work without it.` });
+    push({ who: "ai", text: e.limited ? "Today's AI limit for your connection is used up. You can still plan with a few taps." : `K2 couldn't read that right now (${e.message}). You can still plan with a few taps.` });
   }
 }
-const W_SCREEN = () => { try { return wizardScreen(); } catch { return "intro"; } };
 
 async function doEdit(text) {
   const plan = openPlan();
@@ -327,14 +267,14 @@ async function doEdit(text) {
     actions.set(i, {
       apply() {
         const cur = S.result?.plans.find(p => p.key === key) || plan;
-        const { np, before } = applyEdit(S, cur, r.ops, { reopen: !$("#detail").hidden, quiet: true });
+        const { np, before } = applyEdit(S, cur, r.ops, { reopen: view() === "plan", quiet: true });
         if (np?.missedForced?.length) toast("Some requested places did not fit; see Good to know.");
         else toast("Plan updated. Opening hours, routes and timings were re-checked.");
         return () => { undoEdit(S, key, before); toast("Undone. The plan is back as it was."); };
       },
     });
   } catch (e) {
-    push({ who: "ai", text: e.limited ? "Today's AI limit for your connection is used up. You can still use Swap, Move and Remove on each stop." : `K2 isn't available right now (${e.message}). You can still use Swap, Move and Remove on each stop.` });
+    push({ who: "ai", text: e.limited ? "Today's AI limit for your connection is used up. You can still tap a stop to swap, move or remove it." : `K2 isn't available right now (${e.message}). You can still tap a stop to swap, move or remove it.` });
   }
 }
 
@@ -342,14 +282,12 @@ async function doCheck(text) {
   typing(null);
   const i = push({ who: "ai", text: "", check: { trace: [], live: "Reading your itinerary…" } });
   renderLog();
-  // in the page (not the floating panel) the report grows below the fold: bring its start to the top
-  if (!isOpen()) setTimeout(() => $(`#ast-log [data-i="${i}"]`)?.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" }), 60);
   const res = await runCheck(S, text, (trace, live, itin) => {
     log[i].check = { trace: trace.map(t => ({ ...t })), live };
     const el = $(`#ast-log [data-i="${i}"] .ck-live`);
-    if (el) { el.innerHTML = traceHTML(trace, live); if (itin) el.insertAdjacentHTML("afterend", `<div class="ck-early">${previewReport(S, itin)}</div>`); icons(); showMsg(i); }
+    if (el) { el.innerHTML = traceHTML(trace, live); if (itin) el.insertAdjacentHTML("afterend", `<div class="ck-early">${previewReport(S, itin)}</div>`); if (itin) checkMap(S, { itin }, "before"); icons(); }
   });
-  log[i].check = res; save(); focusMsg = i;
+  log[i].check = res; save();
 }
 
 // ------------------------------------------------------------------ rendering
@@ -365,53 +303,28 @@ function richText(t) {
   return out.join("");
 }
 
-function welcome() {
-  const n = S.data.pois.filter(p => p.status === "open" || p.status === "seasonal").length;
-  return `<div class="ast-welcome">
-    <div class="ar" lang="ar" aria-hidden="true">مرحبا</div>
-    <b>Marhaba! Tell me about your trip.</b>
-    <p>Describe it in a sentence and I'll set up your plans, paste an itinerary from anywhere and I'll check every stop, or ask anything. I work from Rihla's checked records on ${n} places${openPlan() ? ", and I can change the plan you have open" : ""}.</p>
-  </div>`;
-}
-
 function cardHTML(c, i) {
   const live = actions.has(i);
-  const status = c.status === "applied" ? `<div class="ast-status ok"><i data-lucide="circle-check"></i>${c.kind === "fill" ? `Applied to your trip${c.steps ? ` · ${c.steps} of 6 questions answered` : ""}` : "Applied and re-checked"}</div>`
+  const status = c.status === "applied" ? `<div class="ast-status ok"><i data-lucide="circle-check"></i>${c.kind === "fill" ? "Planned again" : "Applied and re-checked"}</div>`
     : c.status === "undone" ? `<div class="ast-status"><i data-lucide="undo-2"></i>Undone</div>`
     : c.status === "dismissed" ? `<div class="ast-status"><i data-lucide="x"></i>Not applied</div>` : "";
   let act = "";
-  if (c.status === "proposed" && live) act = `<div class="act"><button type="button" class="btn btn-gold btn-sm" data-apply="${i}"><i data-lucide="check"></i>${c.kind === "fill" ? "Apply to my trip" : "Apply change"}</button>
+  if (c.status === "proposed" && live) act = `<div class="act"><button type="button" class="btn btn-gold btn-sm" data-apply="${i}"><i data-lucide="check"></i>${c.kind === "fill" ? "Plan again" : "Apply change"}</button>
       <button type="button" class="btn btn-ghost btn-sm" data-dismiss="${i}">Not now</button></div>`;
   else if (c.status === "proposed") act = `<div class="ast-status"><i data-lucide="info"></i>Not applied</div>`;
-  else if (c.status === "applied" && live && actions.get(i).undo) act = `<div class="act"><button type="button" class="btn btn-ghost btn-sm" data-undo="${i}"><i data-lucide="undo-2"></i>Undo</button>
-      ${c.kind === "fill" ? `<button type="button" class="btn btn-ghost btn-sm" data-goplan="1"><i data-lucide="arrow-down"></i>See the planner</button>` : ""}</div>`;
+  else if (c.status === "applied" && live && actions.get(i).undo) act = `<div class="act"><button type="button" class="btn btn-ghost btn-sm" data-undo="${i}"><i data-lucide="undo-2"></i>Undo</button></div>`;
   return `<div class="ast-card ${c.status}"><h4><i data-lucide="${c.kind === "fill" ? "wand-sparkles" : "pencil-line"}"></i>${esc(c.title)}</h4>
     <div class="ast-diff">${c.items.map(x => `<span>${esc(x)}</span>`).join("")}</div>${status}${act}</div>`;
 }
 
 function placeChip(id) {
   const p = S.data.poisById.get(id);
-  return p ? `<button type="button" class="ast-place" data-pid="${id}" aria-expanded="false"><i data-lucide="${CAT_ICON[p.category] || "map-pin"}"></i>${esc(A.shortName(p.name))}</button>` : "";
+  return p ? `<button type="button" class="ast-place" data-pid="${id}"><i data-lucide="${CAT_ICON[p.category] || "map-pin"}"></i>${esc(A.shortName(p.name))}</button>` : "";
 }
-function placeCard(id) {
-  const p = S.data.poisById.get(id);
-  if (!p) return "";
-  const img = p.photo?.thumb ? p.photo.thumb.replace(/\/\d+px-/, "/330px-").replace(/\?.*$/, "") : "";
-  const inMust = S.req.mustSee.includes(id);
-  const usable = p.status === "open" || p.status === "seasonal";
-  return `<div class="ast-pcard" data-card="${id}">
-    <div class="ph${img ? "" : " none"}" ${img ? `style="background-image:url('${esc(img)}')"` : ""}>${img ? "" : star("")}</div>
-    <div class="bd"><b>${esc(p.name)}</b><span class="where">${esc(EMIRATE[p.emirate] || p.emirate)} · ${esc(p.category)}${usable ? "" : ` · ${esc(p.status.replace(/_/g, " "))}`}</span>
-      <p>${esc(String(p.hours_note || p.description || "").slice(0, 150))}${String(p.hours_note || p.description || "").length > 150 ? "…" : ""}</p>
-      <div class="act">${usable ? `<button type="button" class="ast-mini" data-must="${id}" ${inMust ? "disabled" : ""}><i data-lucide="${inMust ? "check" : "star"}"></i>${inMust ? "In your must-sees" : "Add to must-sees"}</button>` : ""}
-        <a class="ast-mini" href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}" target="_blank" rel="noopener"><i data-lucide="map-pin"></i>Map</a></div>
-    </div></div>`;
-}
-
 function renderLog() {
   const lg = $("#ast-log");
   if (!lg) return;
-  const html = [welcome()];
+  const html = [];
   log.forEach((m, i) => {
     if (m.who === "me") {
       const lines = String(m.text).split(/\n/).filter(x => x.trim());
@@ -426,41 +339,35 @@ function renderLog() {
       return;
     }
     html.push(`<div class="ast-msg ai${m.offline ? " offline" : ""}" data-i="${i}">${richText(m.text)}
-      ${m.places?.length ? `<div class="ast-places">${m.places.map(placeChip).join("")}</div><div class="ast-pslot"></div>` : ""}
+      ${m.places?.length ? `<div class="ast-places">${m.places.map(placeChip).join("")}</div>${view() === "talk" && !m.offline ? `<button type="button" class="ast-around" data-around="${i}"><i data-lucide="map"></i> Plan a trip with ${m.places.length > 1 ? "these" : "this"}</button>` : ""}` : ""}
       ${m.card ? cardHTML(m.card, i) : ""}
       ${m.suggest && i === log.length - 1 ? `<div class="act"><button type="button" class="btn btn-ghost btn-sm" data-suggest="${i}"><i data-lucide="${MODES[m.suggest].icon}"></i>${m.suggest === "fill" ? "Fill in my trip from this" : "Change the plan with this"}</button></div>` : ""}
       ${m.note ? `<div class="ast-note"><i data-lucide="shield-check"></i>${esc(m.note)}</div>` : ""}</div>`);
   });
   lg.innerHTML = html.join("");
-  $("#ast-panel").classList.toggle("has-report", log.some(m => m.check));
-  $("#ast-panel").classList.toggle("has-log", log.length > 0);
+  const chk = [...log].reverse().find(m => m.check?.itin);
+  $("#talk").classList.toggle("has-map", view() === "talk" && !!chk);
+  if (view() === "talk" && chk) checkMap(S, chk.check, "before");
   if (busy && !log[log.length - 1]?.check) typing(log[log.length - 1]?.mode || "ask");
   icons();
-  if (focusMsg !== null && focusMsg === log.length - 1) { const i = focusMsg; showMsg(i); requestAnimationFrame(() => showMsg(i)); } else { focusMsg = null; scrollLog(); }
+  scrollLog();
 }
-// a report is read from its top, not from its last line
-let focusMsg = null;
-function showMsg(i) { const lg = $("#ast-log"), el = $(`#ast-log [data-i="${i}"]`); if (el) lg.scrollTop = el.offsetTop - lg.offsetTop - 8; }
 // instant, not smooth: Chrome cancels a running smooth page scroll when another element starts one
-function scrollLog() { const lg = $("#ast-log"); lg.scrollTop = lg.scrollHeight; requestAnimationFrame(() => { lg.scrollTop = lg.scrollHeight; }); }
+function scrollLog() {
+  const lg = $("#ast-log");
+  if (view() === "talk") {   // the page itself scrolls: bring the last question to the top
+    const q = [...lg.querySelectorAll(".ast-msg.me")].pop();
+    if (q && log.length > 2) requestAnimationFrame(() => window.scrollTo({ top: q.getBoundingClientRect().top + scrollY - 84, behavior: "instant" }));
+    return;
+  }
+  lg.scrollTop = lg.scrollHeight; requestAnimationFrame(() => { lg.scrollTop = lg.scrollHeight; }); }
 
 function onLogClick(e) {
   const b = e.target.closest("button, a");
   if (!b) return;
   const d = b.dataset;
   if (d.pid) {
-    const msg = b.closest(".ast-msg"), slot = $(".ast-pslot", msg);
-    const was = b.getAttribute("aria-expanded") === "true";
-    $$(".ast-place", msg).forEach(x => x.setAttribute("aria-expanded", "false"));
-    slot.innerHTML = was ? "" : placeCard(d.pid);
-    if (!was) b.setAttribute("aria-expanded", "true");
-    icons();
-    return;
-  }
-  if (d.must) {
-    if (!S.req.mustSee.includes(d.must)) { S.req.mustSee.push(d.must); H.save(); H.renderPicked("must", "mustSee"); }
-    toast(`${A.shortName(S.data.poisById.get(d.must).name)} is in your must-sees. Your next plans will include it.`);
-    b.disabled = true; b.innerHTML = `<i data-lucide="check"></i>In your must-sees`; icons();
+    openPlace(S, d.pid);
     return;
   }
   if (d.apply !== undefined) {
@@ -477,8 +384,8 @@ function onLogClick(e) {
     log[i].card.status = "undone"; save(); renderLog();
     return;
   }
-  if (d.goplan) { if (phone()) close(); H.go(1); return; }
-  if (d.ckv) { reportView(b.closest(".ast-msg"), d.ckv); return; }
+  if (d.around !== undefined) { for (const id of log[+d.around].places) if (!S.req.mustSee.includes(id)) S.req.mustSee.push(id); H.save(); H.renderPicked("must", "mustSee"); H.startTrip(); return; }
+  if (d.ckv) { const m = b.closest(".ast-msg"); reportView(m, d.ckv); checkMap(S, log[+m.dataset.i].check, d.ckv); return; }
   if (d.ck) { const i = +b.closest("[data-i]")?.dataset.i; reportAction(d.ck, log[i]?.check, S); return; }
   if (d.suggest !== undefined) {
     const m = log[+d.suggest]; const kind = m.suggest; m.suggest = null; save();

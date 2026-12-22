@@ -1,5 +1,6 @@
 // Rihla — 3D gallery: landmark and heritage models (three.js) and terrain views (MapLibre), one viewer at a time.
 import { $, $$, esc, icons, toast, store } from "../util.js";
+import { openPlace } from "./place.js";
 import { setupAtlas, select as atlasSelect, atlasReady } from "./atlas.js";
 
 let items = [], current = null, filter = "all";
@@ -76,8 +77,7 @@ async function open(it, state) {
   $("#g-must")?.addEventListener("click", () => addMust(state, it));
   $("#g-explore")?.addEventListener("click", () => {
     dlg.close();
-    const q = $("#ex-q"); if (q) { q.value = poi.name.split(/\s[—–-]\s|\s\(/)[0]; q.dispatchEvent(new Event("input")); }
-    $("#explore")?.scrollIntoView({ behavior: reduce() ? "auto" : "smooth" });
+    openPlace(state, poi.id);
   });
   icons();
   if (!dlg.open) dlg.showModal();

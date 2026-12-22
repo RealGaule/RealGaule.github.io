@@ -33,9 +33,9 @@ export function setupPartner(state, save) {
     <span>${p.stopover ? "Two days in Abu Dhabi, planned from the city." : "Every plan starts and ends at the hotel."}</span>
     <span class="muted">${note}</span>
     <a href="${location.pathname}">Exit demo</a></div></div>`);
-  const lead = document.querySelector(".hero .lead");
+  const lead = document.getElementById("home-lead");
   if (lead) lead.textContent = p.stopover
-    ? "Make the most of your stopover. Tell Rihla what you like, paste a plan, or just ask. Every stop is checked against data verified this month: opening days and hours, closures, seasons and travel times."
-    : `Plan your days out from ${p.name}. Tell Rihla what you like, paste a plan, or just ask. Every stop is checked against data verified this month: opening days and hours, closures, seasons and travel times.`;
+    ? "Two days in Abu Dhabi between flights. Tell me what you like, or hand me a plan to check."
+    : `Your days out from ${p.name}. Tell me what you like, or hand me a plan to check.`;
   return { slug, ...p };
 }

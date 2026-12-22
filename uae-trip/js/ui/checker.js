@@ -1,7 +1,8 @@
 // Rihla — itinerary check, run from the one Rihla conversation when someone pastes a plan (chatbot, blog, friend).
 // Steps: K2 reads the text into stops (/extract) -> the checker runs here on Rihla's data -> K2 drives the tools
 // (alternatives, travel times, re-checks) through /agent-step -> its fix is re-checked before it is shown.
-import { esc, toast } from "../util.js";
+import { $, esc, toast } from "../util.js";
+import { openPlace } from "./place.js";
 import { extractItinerary, agentStep } from "../k2.js";
 import { runAgent, parseExtract } from "../engine/agent.js";
 import { checkItinerary, toMin, WHEELCHAIR_RE } from "../engine/check.js";
@@ -121,4 +122,28 @@ function downloadIcs(itin, data) {
   const url = URL.createObjectURL(new Blob([L.join("\r\n")], { type: "text/calendar" }));
   const a = document.createElement("a"); a.href = url; a.download = "rihla-checked-itinerary.ics"; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+// the checked stops on a map, beside the timeline: green fits, red does not
+let cmap = null, ckey = "";
+export function checkMap(state, chk0, v) {
+  const box = $("#talk-map"), it = v === "after" ? chk0.final?.fixed_itinerary : chk0.itin;
+  if (!box || !window.L || !it?.days?.length) return;
+  const key = v + JSON.stringify(it.days);
+  if (cmap && key === ckey && box.contains(cmap.getContainer())) return;
+  ckey = key;
+  const chk = checkItinerary(it, state.data, { wheelchair: !!chk0.itin.wheelchair });
+  const at = chk.stops.map(s => ({ s, p: s.id && state.data.poisById.get(s.id), bad: chk.issues.some(i => i.severity === "hard" && i.day === s.day && i.stop === s.name) })).filter(x => x.p);
+  box.hidden = false;
+  $("#talk").classList.add("has-map");       // shown before Leaflet measures it
+  if (cmap) cmap.remove();
+  box.innerHTML = `<div class="map-card illum"><div class="map-top"><b>${v === "after" ? "Corrected plan" : "Your plan"}</b></div><div id="ck-map"></div></div>`;
+  cmap = L.map("ck-map", { scrollWheelZoom: false, zoomSnap: .25 }).setView([25, 55.2], 8);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors', maxZoom: 19 }).addTo(cmap);
+  at.forEach((x, i) => L.marker([x.p.lat, x.p.lon], { title: x.s.name, alt: `Day ${x.s.day}: ${x.s.name}${x.bad ? ", problem" : ""}`, zIndexOffset: x.bad ? 500 : 0,
+    icon: L.divIcon({ className: `pin-box drop${x.bad ? " bad" : ""}`, iconSize: [28, 34], iconAnchor: [14, 32], html: `<svg class="pin" style="--i:${i}" viewBox="0 0 28 34"><path d="M14 33C14 33 2 20 2 12a12 12 0 0 1 24 0c0 8-12 21-12 21z" fill="${x.bad ? "#a83f32" : "#3d7a4a"}" stroke="#fff" stroke-width="2"/><text x="14" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="#fff" font-family="Inter,sans-serif">${x.s.day}</text></svg>` }) })
+    .on("click", () => openPlace(state, x.p.id)).addTo(cmap));
+  const pts = at.map(x => [x.p.lat, x.p.lon]);
+  const m = cmap, fit = () => { if (m !== cmap || !m.getContainer().offsetWidth) return; m.invalidateSize(); if (pts.length) m.fitBounds(pts, { padding: [40, 40], maxZoom: 13, animate: false }); };
+  new ResizeObserver(fit).observe(m.getContainer());   // also fires when the screen with the map appears
 }

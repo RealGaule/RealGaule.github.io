@@ -1,6 +1,7 @@
 // Rihla — "Explore": browse every place with filters, a map and quick "add to my trip".
 import { $, $$, esc, icons, money, moneyRange, toast, EMIRATE, CAT_ICON, store } from "../util.js";
 import { galleryFor } from "./gallery.js";
+import { openPlace } from "./place.js";
 
 const CATS = ["landmark", "culture", "museum", "desert", "mountain", "beach", "nature", "adventure", "themepark", "shopping", "food", "nightlife", "park", "viewpoint"];
 const CAT_LABEL = { landmark: "Landmarks", culture: "Culture", museum: "Museums", desert: "Desert", mountain: "Mountains", beach: "Beaches",
@@ -44,7 +45,7 @@ function initMap(state) {
   for (const p of state.data.pois) {
     const col = p.status === "open" ? "#b0802a" : p.status === "seasonal" ? "#2b7a78" : "#9a8f80";
     const m = L.circleMarker([p.lat, p.lon], { radius: 5 + p.signature, color: "#fff", weight: 1.5, fillColor: col, fillOpacity: .9 })
-      .bindPopup(`<b>${esc(p.name)}</b><br>${esc(EMIRATE[p.emirate])} · ${esc(p.category)}<br><a href="#ex-${p.id}">Details</a>`);
+      .bindPopup(`<b>${esc(p.name)}</b><br>${esc(EMIRATE[p.emirate])} · ${esc(p.category)}`);
     m.on("click", () => { const card = document.getElementById("ex-" + p.id); card?.scrollIntoView({ behavior: "smooth", block: "nearest" }); card?.classList.add("flash"); setTimeout(() => card?.classList.remove("flash"), 1200); });
     markers.set(p.id, m);
   }
@@ -64,9 +65,9 @@ function render(state) {
     const price = p.price_aed ? (p.price_aed.max === 0 ? "Free" : moneyRange(p.price_aed.min, p.price_aed.max)) : "Price not published";
     const st = p.status === "open" ? "" : `<span class="tag warn">${esc(p.status.replace("_", " "))}</span>`;
     return `<article class="card ex-card" id="ex-${p.id}">
-      <div class="ex-img">${p.photo ? `<img src="${esc(p.photo.thumb)}" alt="${esc(p.name)}" loading="lazy">` : `<i data-lucide="${CAT_ICON[p.category] || "map-pin"}"></i>`}</div>
+      <button type="button" class="ex-img" data-place-id="${p.id}" aria-label="${esc(p.name)}: details">${p.photo ? `<img src="${esc(p.photo.thumb)}" alt="${esc(p.name)}" loading="lazy">` : `<i data-lucide="${CAT_ICON[p.category] || "map-pin"}"></i>`}</button>
       <div class="ex-body">
-        <h4>${esc(p.name)}</h4>
+        <h4><button type="button" data-place-id="${p.id}">${esc(p.name)}</button></h4>
         <div class="sub small muted">${esc(EMIRATE[p.emirate])} · ${esc(CAT_LABEL[p.category] || p.category)} · ${esc(price)}</div>
         <p class="small">${esc(p.description)}</p>
         <div class="tags">${st}${today ? `<span class="tag"><i data-lucide="clock"></i>Today: ${esc(today)}</span>` : `<span class="tag warn"><i data-lucide="clock-alert"></i>Hours not published</span>`}
@@ -83,6 +84,7 @@ function render(state) {
       </div></article>`;
   }).join("") + (items.length > 80 ? `<p class="muted small">Showing 80 of ${items.length}. Narrow the filters to see more.</p>` : "");
   icons();
+  $$("#ex-list [data-place-id]").forEach(b => b.addEventListener("click", () => openPlace(state, b.dataset.placeId)));
   $$("#ex-list [data-g3d]").forEach(b => b.addEventListener("click", () => window.dispatchEvent(new CustomEvent("rihla-open-gallery", { detail: b.dataset.g3d }))));
   $$("#ex-list [data-add]").forEach(b => b.addEventListener("click", () => {
     if (!state.req.mustSee.includes(b.dataset.add)) state.req.mustSee.push(b.dataset.add);

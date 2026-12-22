@@ -12,28 +12,24 @@
 <link href="https://fonts.googleapis.com/css2?family=Aref+Ruqaa:wght@700&family=Inter:wght@400;500;600;700&family=Reem+Kufi:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="css/rihla.css">
+<link rel="stylesheet" href="css/stage.css">
 <script>
   try { const t = localStorage.getItem("rihla.theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
 </script>
 </head>
 <body>
 <a class="sr-only" href="#main">Skip to content</a>
+<div class="scene" id="scene" aria-hidden="true"></div>
 
 <header class="topbar">
   <div class="wrap">
-    <a class="brand" href="#top" aria-label="Rihla home">
+    <a class="brand" href="./" data-goview="home" aria-label="Rihla home">
       <svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#b0802a" d="M32 4l7.4 10.6L52 12l-2.6 12.6L60 32l-10.6 7.4L52 52l-12.6-2.6L32 60l-7.4-10.6L12 52l2.6-12.6L4 32l10.6-7.4L12 12l12.6 2.6z"/><path fill="none" stroke="#fffaf0" stroke-width="1.6" d="M32 16l4.6 6.6 7.9-1.5-1.5 7.9L49.6 32l-6.6 4.6 1.5 7.9-7.9-1.5L32 49.6l-4.6-6.6-7.9 1.5 1.5-7.9L14.4 32l6.6-4.6-1.5-7.9 7.9 1.5z"/><circle cx="32" cy="32" r="6" fill="#1d2550"/></svg>
       <span class="name">Rihla</span><span class="arabic" lang="ar">رحلة</span>
     </a>
     <nav class="nav" aria-label="Main">
-      <a href="#top" class="hide-sm nav-plan">Plan</a>
-      <span class="nav-sep hide-sm" aria-hidden="true"></span>
-      <a href="#explore" class="hide-sm">Places</a>
-      <a href="#gallery" class="hide-sm">3D</a>
-      <a href="#globe" class="hide-sm">Flights</a>
-      <a href="#transit" class="hide-sm">Transport</a>
-      <a href="#how" class="hide-sm">How it works</a>
-      <a href="#sources" class="hide-sm">Data</a>
+      <a href="#explore" data-goview="explore">Explore</a>
+      <a href="#about" data-goview="about">About</a>
       <label class="sr-only" for="currency">Currency</label>
       <select id="currency" title="Show prices in">
         <option value="AED">AED</option><option value="USD">USD</option><option value="EUR">EUR</option><option value="GBP">GBP</option><option value="CNY">CNY</option><option value="INR">INR</option>
@@ -43,30 +39,133 @@
   </div>
 </header>
 
-<div class="advisory" id="advisory" role="note">
-  <div class="wrap">
-    <i data-lucide="shield-alert" style="width:18px;height:18px"></i>
-    <span><b>Before you travel:</b> check your government's latest travel advice —
-      <a href="https://www.gov.uk/foreign-travel-advice/united-arab-emirates" target="_blank" rel="noopener">UK</a> ·
-      <a href="https://travel.state.gov/content/travel/en/traveladvisories/traveladvisories/united-arab-emirates-travel-advisory.html" target="_blank" rel="noopener">US</a> ·
-      <a href="https://www.smartraveller.gov.au/destinations/middle-east/united-arab-emirates" target="_blank" rel="noopener">Australia</a> ·
-      <a href="https://travel.gc.ca/destinations/united-arab-emirates" target="_blank" rel="noopener">Canada</a> — and your airline's flight status.</span>
-    <button id="advisory-close" aria-label="Hide notice">Hide</button>
-  </div>
-</div>
-
 <main id="main">
-<section class="hero" id="top">
-  <div class="wrap">
-    <div>
-      <div class="eyebrow"><i data-lucide="sparkles" style="width:15px;height:15px"></i> Seven emirates · one journey</div>
-      <h1>Plan your <em>rihla</em> across the UAE</h1>
-      <p class="lead">Tell Rihla about your trip, paste an itinerary you already have, or just ask. It checks every stop against data verified this month: opening days and hours, closures, seasons, travel times and the midday heat.</p>
-      <div class="composer-host" id="composer-host"><p class="composer-away"><i data-lucide="message-square"></i> Your conversation is open in the corner panel.</p></div>
-      <p class="composer-alt small">Prefer a few quick questions? <a href="#planner" id="go-steps">Plan step by step</a> · Just browsing? <a href="#explore">See the guide</a></p>
-      <div class="hero-stats" id="hero-stats"></div>
+<!-- 1. what do you need? -->
+<section class="view v-home" data-view="home" aria-label="Start">
+  <div class="home-in">
+    <span class="home-ar arabic" lang="ar" aria-hidden="true">مرحبا</span>
+    <h1>Where will your <em>rihla</em> take you?</h1>
+    <p class="home-lead" id="home-lead">Tell me about your UAE trip, or hand me a plan to check.</p>
+    <div class="composer-host" id="host-home"></div>
+    <button type="button" class="home-resume" id="home-resume" hidden></button>
+  </div>
+  <p class="home-foot"><span id="home-clock"></span> · <a href="#about" data-goview="about">Travel advice and sources</a></p>
+</section>
+
+<!-- 2. only what is missing, one question at a time -->
+<section class="view v-ask" data-view="ask" hidden aria-label="A few questions">
+  <div class="wz" id="wz" data-screen="when">
+    <div class="wz-main illum">
+      <ol class="wz-prog" id="wz-prog" aria-label="Questions"></ol>
+      <div class="wz-none" id="wz-none" role="alert" hidden></div>
+      <section class="wz-screen" data-screen="when" hidden>
+          <div class="wz-ar arabic" lang="ar" aria-hidden="true">متى؟</div>
+          <h2 tabindex="-1">When are you going?</h2>
+          <p class="wz-lead">Dates set the weather, opening hours, sunsets and events.</p>
+          <div id="wz-when"></div>
+        </section>
+      <section class="wz-screen" data-screen="who" hidden>
+          <div class="wz-ar arabic" lang="ar" aria-hidden="true">من معك؟</div>
+          <h2 tabindex="-1">Who's coming?</h2>
+          <p class="wz-lead">Rihla adjusts the places, the walking and the pace to the group.</p>
+          <div id="wz-who"></div>
+        </section>
+      <section class="wz-screen" data-screen="loves" hidden>
+          <div class="wz-ar arabic" lang="ar" aria-hidden="true">ماذا تحب؟</div>
+          <h2 tabindex="-1">What do you love?</h2>
+          <p class="wz-lead wz-legend"><span><span class="dot love"></span>Tap once: love it</span><span><span class="dot must"></span>Twice: can't miss</span><span><span class="dot skip"></span>The corner button: not for us</span></p>
+          <div class="wz-loves" id="wz-loves"></div>
+          <div class="wz-presets"><span class="wz-k">Or start from a classic trip</span><div class="wz-chips" id="wz-presets"></div></div>
+          <p class="wz-count" id="wz-love-count" aria-live="polite"></p>
+        </section>
+      <section class="wz-screen" data-screen="style" hidden>
+          <div class="wz-ar arabic" lang="ar" aria-hidden="true">أسلوبك</div>
+          <h2 tabindex="-1">How do you like to travel?</h2>
+          <p class="wz-lead">Five quick this-or-thats. Leave the middle if you don't mind either way.</p>
+          <div class="wz-style" id="wz-style"></div>
+        </section>
+      <section class="wz-screen" data-screen="budget" hidden>
+          <div class="wz-ar arabic" lang="ar" aria-hidden="true">الميزانية</div>
+          <h2 tabindex="-1">Your budget, and getting around</h2>
+          <p class="wz-lead">Typical hotel prices in the areas Rihla knows, from this season's listings.</p>
+          <div id="wz-budget"></div>
+        </section>
+      <section class="wz-screen" data-screen="must" hidden>
+          <div class="wz-ar arabic" lang="ar" aria-hidden="true">لا تفوّت</div>
+          <h2 tabindex="-1">Anything you can't miss?</h2>
+          <p class="wz-lead">Optional. Tap a place to put it on your list, or search for any other. Rihla fits the rest around them.</p>
+          <div class="wz-k" id="wz-sugg-why"></div>
+          <div class="wz-sugg" id="wz-sugg"></div>
+          <div class="wz-search">
+            <label class="wz-k" for="must-input">Search all places</label>
+            <div class="typeahead"><span class="wz-search-in"><i data-lucide="search"></i><input type="text" id="must-input" placeholder="Burj Khalifa, Louvre, Jebel Jais…" autocomplete="off" aria-autocomplete="list"></span><div class="list" id="must-list" role="listbox" hidden></div></div>
+            <div class="picked" id="must-picked"></div>
+          </div>
+          <details class="wz-skip">
+            <summary><i data-lucide="eye-off"></i> Places to skip</summary>
+            <div class="typeahead"><label class="sr-only" for="skip-input">Places to skip</label><input type="text" id="skip-input" placeholder="Search places…" autocomplete="off" aria-autocomplete="list"><div class="list" id="skip-list" role="listbox" hidden></div></div>
+            <div class="picked" id="skip-picked"></div>
+          </details>
+        </section>
+      <section class="wz-screen" data-screen="review" hidden>
+          <div class="wz-ar arabic" lang="ar" aria-hidden="true">رحلتك</div>
+          <h2 tabindex="-1">Here's your trip</h2>
+          <p class="wz-lead">Tap any part to change it.</p>
+          <div class="wz-sentence" id="wz-sentence"></div>
+          <div class="wz-will"><div class="wz-k">Rihla will also</div><ul class="wz-auto" id="wz-auto-review"></ul></div>
+          <div class="wz-cta">
+            <button class="btn btn-gold btn-lg" id="make-plans"><i data-lucide="sparkles"></i> Build my plans</button>
+            <span class="muted small">Takes a second or two. You can change anything afterwards.</span>
+          </div>
+          <details class="wz-fine" id="wz-fine">
+            <summary><i data-lucide="sliders-horizontal"></i> Fine-tune every setting <span class="muted small" id="wz-fine-n"></span></summary>
+            <p class="muted small">Your answers set these for you. Each one can be <b>Must</b>, <b>Important</b>, <b>Neutral</b> or <b>Avoid</b>; plans that fail a Must are dropped.</p>
+            <div class="dim-toolbar">
+              <div><div class="l" style="margin-bottom:6px">Presets</div><div class="chips" id="presets"></div></div>
+              <div style="margin-left:auto"><button class="btn btn-ghost btn-sm" id="reset-dims"><i data-lucide="rotate-ccw"></i> Reset all to neutral</button></div>
+            </div>
+            <div class="legend"><span style="--c:var(--must)">Must</span><span style="--c:var(--important)">Important</span><span style="--c:var(--neutral)">Neutral</span><span style="--c:var(--avoid)">Avoid</span></div>
+            <div id="dims"></div>
+          </details>
+        </section>
+      <div class="wz-nav" id="wz-nav" hidden>
+          <button type="button" class="btn btn-ghost" id="wz-back"><i data-lucide="arrow-left"></i> Back</button>
+          <span class="wz-count-n muted small" id="wz-count"></span>
+          <button type="button" class="btn btn-gold" id="wz-next"><span class="lbl">Next</span> <i data-lucide="arrow-right"></i></button>
+        </div>
     </div>
-    <div class="hero-art">
+    <aside class="wz-ticket" id="wz-ticket" aria-label="Your trip so far">
+        <div class="tk-head"><span class="tk-brand">Your rihla <span class="arabic" lang="ar">رحلة</span></span><span class="tk-route" id="tk-route"></span></div>
+        <div class="tk-map"><svg id="tk-map" role="img" aria-label="Map of the UAE; places that fit what you love are lit"></svg></div>
+        <div class="tk-match" id="tk-match" aria-live="polite"></div>
+        <div class="tk-perf" aria-hidden="true"></div>
+        <div class="tk-rows" id="tk-rows"></div>
+      </aside>
+    <button type="button" class="wz-mini" id="wz-mini" aria-label="Your trip so far: review"></button>
+  </div>
+</section>
+
+<!-- 3. working on it -->
+<section class="view v-work" data-view="work" hidden aria-label="Working">
+  <div class="work-in" role="status">
+    <svg class="girih" viewBox="0 0 200 200" aria-hidden="true"><g><rect x="45" y="45" width="110" height="110" pathLength="1"/><rect x="45" y="45" width="110" height="110" pathLength="1" transform="rotate(45 100 100)"/><path pathLength="1" d="M100 22l18 34 38-12-12 38 34 18-34 18 12 38-38-12-18 34-18-34-38 12 12-38-34-18 34-18-12-38 38 12z"/><circle cx="100" cy="100" r="24" pathLength="1"/><circle cx="100" cy="100" r="92" pathLength="1"/></g></svg>
+    <p class="work-t" id="work-t"></p><p class="work-s" id="work-s"></p>
+  </div>
+</section>
+
+<!-- 4a. the answer: a plan -->
+<section class="view v-plan" data-view="plan" hidden aria-label="Your plan"><div class="wrap" id="detail"></div></section>
+
+<!-- 4b. the answer: a checked itinerary, or a reply -->
+<section class="view v-talk" data-view="talk" hidden aria-label="Your answer">
+  <div class="wrap talk" id="talk"><div class="talk-main" id="host-talk"></div><aside class="talk-map" id="talk-map" hidden aria-label="Map of the checked stops"></aside></div>
+</section>
+
+<!-- 5. for the curious -->
+<section class="view v-explore" data-view="explore" data-sub="hub" hidden aria-label="Explore">
+  <div class="wrap ex-top"><span class="arabic" lang="ar" aria-hidden="true">استكشف</span><h1>Explore the Emirates</h1>
+    <div class="ex-tabs" role="group" aria-label="What to explore"><button type="button" data-ex="places"><i data-lucide="map-pin"></i>Places</button><button type="button" data-ex="views"><i data-lucide="mountain"></i>In 3D</button><button type="button" data-ex="flights"><i data-lucide="plane"></i>Flights</button><button type="button" data-ex="transport"><i data-lucide="train-front"></i>Getting around</button></div></div>
+  <div class="ex-pane" data-pane="hub"><div class="wrap ex-hub"><div class="hero-art">
       <svg viewBox="0 0 400 440" aria-hidden="true">
         <defs>
           <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d2550"/><stop offset=".45" stop-color="#8a4f5f"/><stop offset=".72" stop-color="#e08a52"/><stop offset="1" stop-color="#f6cf7f"/></linearGradient>
@@ -104,159 +203,15 @@
         <g fill="#b0802a"><path d="M200 0l5 8-5 8-5-8z"/></g>
       </svg>
     </div>
-  </div>
-</section>
-
-<section class="planner" id="planner">
+    <div class="ex-doors">
+      <button type="button" class="door" data-ex="places" style="--im:url('../wizard/landmark.webp')"><b>Places</b><span>Hours, prices and sources, one by one</span></button>
+      <button type="button" class="door" data-ex="views" style="--im:url('../wizard/mountain.webp')"><b>In 3D</b><span>Forts, tombs, dunes and mountains</span></button>
+      <button type="button" class="door" data-ex="flights" style="--im:url('../wizard/nightlife.webp')"><b>Flights</b><span>Who flies here from your city</span></button>
+      <button type="button" class="door" data-ex="transport" style="--im:url('../wizard/local_life.webp')"><b>Getting around</b><span>Metro, tram, abra, bus and rail</span></button>
+    </div></div></div>
+  <div class="ex-pane" data-pane="places"><section class="explore" id="explore">
   <div class="wrap">
-    <div class="steps" role="tablist" aria-label="Planner steps">
-      <button class="step-tab" data-step="1" role="tab"><span class="n">1</span> Your trip</button>
-      <button class="step-tab" data-step="3" role="tab"><span class="n">2</span> Your plans</button>
-    </div>
-
-    <!-- GUIDED PLANNER -->
-    <div class="wz" id="wz" data-step-panel="1" data-screen="intro">
-      <div class="wz-main card">
-        <ol class="wz-prog" id="wz-prog" aria-label="Questions"></ol>
-
-        <!-- intro -->
-        <section class="wz-screen" data-screen="intro">
-          <div class="wz-eyebrow"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 4l7.4 10.6L52 12l-2.6 12.6L60 32l-10.6 7.4L52 52l-12.6-2.6L32 60l-7.4-10.6L12 52l2.6-12.6L4 32l10.6-7.4L12 12l12.6 2.6z"/></svg> Plan your trip</div>
-          <h2 tabindex="-1">Let's plan your <em>rihla</em></h2>
-          <p class="wz-lead">Six quick questions, about a minute. Tap, don't type. Prefer to write it? Use the box at the top of the page.</p>
-          <div class="wz-resume" id="wz-resume" hidden>
-            <div><b>Welcome back.</b> <span id="wz-resume-txt" class="muted"></span></div>
-            <div class="wz-resume-act"><button class="btn btn-gold btn-sm" id="wz-resume-go">Review my trip <i data-lucide="arrow-right"></i></button>
-              <button class="btn btn-ghost btn-sm" id="wz-resume-new"><i data-lucide="rotate-ccw"></i> Start fresh</button></div>
-          </div>
-          <div class="wz-paths">
-            <button type="button" class="wz-path gold" id="wz-go-q">
-              <span class="ic"><i data-lucide="compass"></i></span>
-              <span class="tx"><b>Answer six quick questions</b><span>When, who, what you love, your style, budget and must-sees.</span></span>
-              <span class="go"><i data-lucide="arrow-right"></i></span></button>
-          </div>
-          <div class="wz-presets"><span class="wz-k">Or start from a classic trip</span><div class="wz-chips" id="wz-presets"></div></div>
-        </section>
-
-        <section class="wz-screen" data-screen="when" hidden>
-          <div class="wz-eyebrow">Question 1</div>
-          <h2 tabindex="-1">When are you going?</h2>
-          <p class="wz-lead">Dates set the weather, opening hours, sunsets and events.</p>
-          <div id="wz-when"></div>
-        </section>
-
-        <section class="wz-screen" data-screen="who" hidden>
-          <div class="wz-eyebrow">Question 2</div>
-          <h2 tabindex="-1">Who's coming?</h2>
-          <p class="wz-lead">Rihla adjusts the places, the walking and the pace to the group.</p>
-          <div id="wz-who"></div>
-        </section>
-
-        <section class="wz-screen" data-screen="loves" hidden>
-          <div class="wz-eyebrow">Question 3</div>
-          <h2 tabindex="-1">What do you love?</h2>
-          <p class="wz-lead wz-legend"><span><span class="dot love"></span>Tap once: love it</span><span><span class="dot must"></span>Twice: can't miss</span><span><span class="dot skip"></span>The corner button: not for us</span></p>
-          <div class="wz-loves" id="wz-loves"></div>
-          <p class="wz-count" id="wz-love-count" aria-live="polite"></p>
-        </section>
-
-        <section class="wz-screen" data-screen="style" hidden>
-          <div class="wz-eyebrow">Question 4</div>
-          <h2 tabindex="-1">How do you like to travel?</h2>
-          <p class="wz-lead">Five quick this-or-thats. Leave the middle if you don't mind either way.</p>
-          <div class="wz-style" id="wz-style"></div>
-        </section>
-
-        <section class="wz-screen" data-screen="budget" hidden>
-          <div class="wz-eyebrow">Question 5</div>
-          <h2 tabindex="-1">Your budget, and getting around</h2>
-          <p class="wz-lead">Typical hotel prices in the areas Rihla knows, from this season's listings.</p>
-          <div id="wz-budget"></div>
-        </section>
-
-        <section class="wz-screen" data-screen="must" hidden>
-          <div class="wz-eyebrow">Question 6</div>
-          <h2 tabindex="-1">Anything you can't miss?</h2>
-          <p class="wz-lead">Optional. Tap a place to put it on your list, or search for any other. Rihla fits the rest around them.</p>
-          <div class="wz-k" id="wz-sugg-why"></div>
-          <div class="wz-sugg" id="wz-sugg"></div>
-          <div class="wz-search">
-            <label class="wz-k" for="must-input">Search all places</label>
-            <div class="typeahead"><span class="wz-search-in"><i data-lucide="search"></i><input type="text" id="must-input" placeholder="Burj Khalifa, Louvre, Jebel Jais…" autocomplete="off" aria-autocomplete="list"></span><div class="list" id="must-list" role="listbox" hidden></div></div>
-            <div class="picked" id="must-picked"></div>
-          </div>
-          <details class="wz-skip">
-            <summary><i data-lucide="eye-off"></i> Places to skip</summary>
-            <div class="typeahead"><label class="sr-only" for="skip-input">Places to skip</label><input type="text" id="skip-input" placeholder="Search places…" autocomplete="off" aria-autocomplete="list"><div class="list" id="skip-list" role="listbox" hidden></div></div>
-            <div class="picked" id="skip-picked"></div>
-          </details>
-        </section>
-
-        <section class="wz-screen" data-screen="review" hidden>
-          <div class="wz-eyebrow">Ready</div>
-          <h2 tabindex="-1">Here's your trip</h2>
-          <p class="wz-lead">Tap any part to change it.</p>
-          <div class="wz-sentence" id="wz-sentence"></div>
-          <div class="wz-will"><div class="wz-k">Rihla will also</div><ul class="wz-auto" id="wz-auto-review"></ul></div>
-          <div class="wz-cta">
-            <button class="btn btn-gold btn-lg" id="make-plans"><i data-lucide="sparkles"></i> Build my plans</button>
-            <span class="muted small">Takes a second or two. You can change anything afterwards.</span>
-          </div>
-          <details class="wz-fine" id="wz-fine">
-            <summary><i data-lucide="sliders-horizontal"></i> Fine-tune every setting <span class="muted small" id="wz-fine-n"></span></summary>
-            <p class="muted small">Your answers set these for you. Each one can be <b>Must</b>, <b>Important</b>, <b>Neutral</b> or <b>Avoid</b>; plans that fail a Must are dropped.</p>
-            <div class="dim-toolbar">
-              <div><div class="l" style="margin-bottom:6px">Presets</div><div class="chips" id="presets"></div></div>
-              <div style="margin-left:auto"><button class="btn btn-ghost btn-sm" id="reset-dims"><i data-lucide="rotate-ccw"></i> Reset all to neutral</button></div>
-            </div>
-            <div class="legend"><span style="--c:var(--must)">Must</span><span style="--c:var(--important)">Important</span><span style="--c:var(--neutral)">Neutral</span><span style="--c:var(--avoid)">Avoid</span></div>
-            <div id="dims"></div>
-          </details>
-        </section>
-
-        <div class="wz-nav" id="wz-nav" hidden>
-          <button type="button" class="btn btn-ghost" id="wz-back"><i data-lucide="arrow-left"></i> Back</button>
-          <span class="wz-count-n muted small" id="wz-count"></span>
-          <button type="button" class="btn btn-gold" id="wz-next"><span class="lbl">Next</span> <i data-lucide="arrow-right"></i></button>
-        </div>
-      </div>
-
-      <aside class="wz-ticket" id="wz-ticket" aria-label="Your trip so far">
-        <div class="tk-head"><span class="tk-brand">Your rihla <span class="arabic" lang="ar">رحلة</span></span><span class="tk-route" id="tk-route"></span></div>
-        <div class="tk-map"><svg id="tk-map" role="img" aria-label="Map of the UAE; places that fit what you love are lit"></svg></div>
-        <div class="tk-match" id="tk-match" aria-live="polite"></div>
-        <div class="tk-perf" aria-hidden="true"></div>
-        <div class="tk-rows" id="tk-rows"></div>
-      </aside>
-      <button type="button" class="wz-mini" id="wz-mini" aria-label="Your trip so far: review"></button>
-    </div>
-
-    <!-- STEP 3 -->
-    <div data-step-panel="3" id="step3" hidden>
-      <div class="results-head">
-        <div><h2 id="results-title">Your plans</h2><div class="muted" id="results-sub"></div></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          <div class="view-toggle" role="group" aria-label="View"><button data-view="cards" aria-pressed="true">Cards</button><button data-view="compare" aria-pressed="false">Compare</button></div>
-          <button class="btn btn-ghost btn-sm" data-go="2"><i data-lucide="sliders-horizontal"></i> Adjust</button>
-          <button class="btn btn-ghost btn-sm" id="share-btn"><i data-lucide="link"></i> Share</button>
-        </div>
-      </div>
-      <div id="plans" aria-live="polite"></div>
-      <div id="rejected" class="muted small" style="margin-top:12px"></div>
-    </div>
-
-    <!-- DETAIL -->
-    <div id="detail" hidden></div>
-  </div>
-</section>
-
-<div class="guide-head" id="guide"><div class="wrap"><div class="divider"><i data-lucide="book-open"></i></div>
-  <h2>The guide</h2><p class="muted">Places, 3D views, flights and public transport: everything Rihla knows, to browse. To plan or ask, use the box at the top, or the <span class="ast-inline-star" aria-hidden="true">✦</span> button on any page.</p></div></div>
-
-<section class="explore" id="explore">
-  <div class="wrap">
-    <div class="divider"><i data-lucide="star"></i></div>
-    <h2>Explore the seven emirates</h2>
+    <h2>Every place Rihla knows</h2>
     <p class="muted" style="max-width:52em">Every place Rihla knows, with today's opening hours, prices, status and the source we checked. Add any of them to your must-sees.</p>
     <div class="ex-filters">
       <div class="chips" id="ex-emirates" aria-label="Emirate"></div>
@@ -269,11 +224,9 @@
       <div id="ex-list"></div>
     </div>
   </div>
-</section>
-
-<section class="gallery" id="gallery">
+</section></div>
+  <div class="ex-pane" data-pane="views"><section class="gallery" id="gallery">
   <div class="wrap">
-    <div class="divider"><i data-lucide="star"></i></div>
     <h2>The Emirates in 3D</h2>
     <p class="muted" style="max-width:52em">Heritage sites and landscapes on one map of the Emirates. Real drone and survey scans of ancient sites stand where they are, at their real size; the mountains, dunes and coast are in true relief. Choose one to fly there.</p>
     <div class="g-atlas">
@@ -283,22 +236,9 @@
     <div class="chips" id="g-filters" aria-label="Filter the gallery"></div>
     <div class="g-grid" id="g-grid"></div>
   </div>
-  <dialog class="g-dialog" id="g-dialog" aria-labelledby="g-title">
-    <div class="g-head"><div><h3 id="g-title"></h3><span class="muted small" id="g-where"></span></div><button class="navbtn" id="g-close" aria-label="Close"><i data-lucide="x"></i></button></div>
-    <div class="g-body">
-      <div class="g-view" id="g-view"></div>
-      <aside class="g-side">
-        <p id="g-caption"></p>
-        <p class="g-note small" id="g-note" hidden></p>
-        <div class="g-actions" id="g-actions"></div>
-        <p class="small muted g-credit" id="g-credit"></p>
-        <p class="small muted">Drag to turn, scroll or pinch to zoom.</p>
-      </aside>
-    </div>
-  </dialog>
-</section>
 
-<section class="globe-sec" id="globe">
+</section></div>
+  <div class="ex-pane" data-pane="flights"><section class="globe-sec" id="globe">
   <div class="wrap">
     <div class="globe-head">
       <div>
@@ -312,11 +252,9 @@
       <aside class="globe-side" id="globe-side"></aside>
     </div>
   </div>
-</section>
-
-<section class="transit" id="transit">
+</section></div>
+  <div class="ex-pane" data-pane="transport"><section class="transit" id="transit">
   <div class="wrap">
-    <div class="divider"><i data-lucide="star"></i></div>
     <h2>Getting around by public transport</h2>
     <p class="muted" style="max-width:52em">Every metro, tram, water-bus and bus line in Dubai and Abu Dhabi, with Etihad Rail between them. Hover a line to see its number, or search for a bus.</p>
     <div class="tr-bar">
@@ -336,11 +274,14 @@
       </aside>
     </div>
   </div>
+</section></div>
 </section>
 
-<section class="how" id="how">
+<section class="view v-about" data-view="about" hidden aria-label="About Rihla">
+  <div class="wrap about-top"><span class="arabic" lang="ar" aria-hidden="true">عن رحلة</span><h1>About Rihla</h1>
+    <p class="card advice" role="note"><i data-lucide="shield-alert"></i> <span><b>Before you travel,</b> check your government's latest advice (<a href="https://www.gov.uk/foreign-travel-advice/united-arab-emirates" target="_blank" rel="noopener">UK</a>, <a href="https://travel.state.gov/content/travel/en/traveladvisories/traveladvisories/united-arab-emirates-travel-advisory.html" target="_blank" rel="noopener">US</a>, <a href="https://www.smartraveller.gov.au/destinations/middle-east/united-arab-emirates" target="_blank" rel="noopener">Australia</a>, <a href="https://travel.gc.ca/destinations/united-arab-emirates" target="_blank" rel="noopener">Canada</a>) and your airline's flight status.</span></p></div>
+  <section class="how" id="how">
   <div class="wrap">
-    <div class="divider"><i data-lucide="star"></i></div>
     <h2>How Rihla plans</h2>
     <p class="muted" style="max-width:52em">A planning engine does the hard parts with checked facts; an AI model only helps with language. That keeps opening hours, distances and prices honest.</p>
     <div class="how-grid" style="margin-top:16px">
@@ -354,17 +295,15 @@
       <h3 style="margin-top:0"><i data-lucide="building-2"></i> For hotels and airline stopover programs</h3>
       <p class="small muted" style="margin:0 0 8px">Rihla can run as a hotel's own trip planner: every plan starts and ends at the hotel, and guests can paste any plan to have it checked. Demo links (names in text only; not affiliated with or endorsed by these hotels):</p>
       <div class="ex">
-        <a class="chip" href="?for=jumeirah-beach-hotel#top">Jumeirah Beach Hotel, Dubai</a>
-        <a class="chip" href="?for=emirates-palace#top">Emirates Palace Mandarin Oriental, Abu Dhabi</a>
-        <a class="chip" href="?for=waldorf-astoria-rak#top">Waldorf Astoria Ras Al Khaimah</a>
-        <a class="chip" href="?for=abu-dhabi-stopover#top">Airline stopover program: 2 days in Abu Dhabi</a>
+        <a class="chip" href="?for=jumeirah-beach-hotel">Jumeirah Beach Hotel, Dubai</a>
+        <a class="chip" href="?for=emirates-palace">Emirates Palace Mandarin Oriental, Abu Dhabi</a>
+        <a class="chip" href="?for=waldorf-astoria-rak">Waldorf Astoria Ras Al Khaimah</a>
+        <a class="chip" href="?for=abu-dhabi-stopover">Airline stopover program: 2 days in Abu Dhabi</a>
       </div>
     </div>
   </div>
 </section>
-</main>
-
-<footer id="sources">
+  <footer id="sources">
   <div class="wrap vmap-row">
     <div class="vmap" id="vmap" aria-label="Map of where Rihla's visitors come from">
       <div class="vmap-head"><h4>Our visitors</h4></div>
@@ -391,13 +330,31 @@
       <li><a href="https://u.ae/en/information-and-services/visiting-and-exploring-the-uae" target="_blank" rel="noopener">UAE Government portal</a></li>
     </ul></div>
     <div><h4>Rihla</h4><ul>
-      <li><a href="#planner">Plan a trip</a></li><li><a href="#how">How it works</a></li><li><a href="privacy.html">Privacy</a></li>
+      <li><a href="./" data-goview="home">Plan a trip</a></li><li><a href="#explore" data-goview="explore">Explore</a></li><li><a href="privacy.html">Privacy</a></li>
       <li><button class="navbtn" id="credits-btn" style="padding:0;border:0;background:none;color:inherit;cursor:pointer;text-decoration:underline">Photo credits</button></li>
       <li class="small" id="built-on"></li>
     </ul></div>
   </div>
   <div class="wrap"><div class="credits" id="credits" hidden></div></div>
 </footer>
+</section>
+</main>
+
+<div class="dock" id="host-dock"></div>
+<dialog class="sheet" id="sheet" aria-labelledby="sheet-title"></dialog>
+<dialog class="g-dialog" id="g-dialog" aria-labelledby="g-title">
+    <div class="g-head"><div><h3 id="g-title"></h3><span class="muted small" id="g-where"></span></div><button class="navbtn" id="g-close" aria-label="Close"><i data-lucide="x"></i></button></div>
+    <div class="g-body">
+      <div class="g-view" id="g-view"></div>
+      <aside class="g-side">
+        <p id="g-caption"></p>
+        <p class="g-note small" id="g-note" hidden></p>
+        <div class="g-actions" id="g-actions"></div>
+        <p class="small muted g-credit" id="g-credit"></p>
+        <p class="small muted">Drag to turn, scroll or pinch to zoom.</p>
+      </aside>
+    </div>
+  </dialog>
 
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="vendor/lucide.min.js"></script>

@@ -40,7 +40,8 @@ export function icons() { try { window.lucide?.createIcons({ attrs: { "aria-hidd
 let toastTimer;
 export function toast(msg, ms = 2600) {
   let t = document.querySelector(".toast");
-  if (!t) { t = document.createElement("div"); t.className = "toast"; t.setAttribute("role", "status"); document.body.appendChild(t); }
+  if (!t) { t = document.createElement("div"); t.className = "toast"; t.setAttribute("role", "status"); }
+  (document.querySelector("dialog[open]") || document.body).appendChild(t);   // a modal sheet covers the page, toasts included
   t.textContent = msg; t.hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), ms);
 }

@@ -184,7 +184,7 @@ function build(art, T, OrbitControls, meta, px, sat) {
     b.addEventListener("click", () => {
       const key = EM_KEY[e.id];
       document.querySelector(`#ex-emirates [data-em="${key}"]`)?.click();
-      document.getElementById("explore")?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      document.querySelector('.ex-tabs [data-ex="places"]')?.click();
     });
     labelBox.appendChild(b);
     const [lon, lat] = e.label;

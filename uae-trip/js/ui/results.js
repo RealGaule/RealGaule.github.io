@@ -3,6 +3,7 @@ import { $, $$, esc, icons, money, EMIRATE, fmtMin } from "../util.js";
 import { DIMENSIONS, GROUPS, defaultPrefs } from "../engine/dims.js";
 import { openDetail } from "./detail.js";
 import { drawRoutes } from "./routemap.js";
+import { openSheet, closeSheet } from "./stage.js";
 
 const SHORT = { budget_fit: "Budget", value: "Value", luxury: "Luxury", relaxed: "Relaxed", late_starts: "Late starts",
   few_moves: "Few moves", low_transit: "Less transit", landmark: "Landmarks", culture: "Culture", museum: "Museums", desert: "Desert",
@@ -69,22 +70,24 @@ export function whyText(p, data, prefs) {
   return parts.join(" ");
 }
 
-export function renderResults(state) {
+// "Show me another way": the other plans, on request
+export function openOptions(state) {
+  openSheet({ title: "Other ways to do this trip", wide: true, cls: "sh-options",
+    html: `<div class="results-head"><div class="muted small" id="results-sub"></div><div class="view-toggle" role="group" aria-label="View"><button data-view="cards" aria-pressed="true">Cards</button><button data-view="compare" aria-pressed="false">Compare</button></div></div>
+      <div id="plans"></div><div id="rejected" class="muted small" style="margin-top:12px"></div>`,
+    onOpen: () => renderResults(state) });
+}
+
+function renderResults(state) {
   const { result, data, req } = state;
   const plans = result.plans;
   const pr = { ...defaultPrefs(), ...req.prefs };
-  $("#results-title").textContent = plans.length ? `${plans.length === 1 ? "One plan" : `${plans.length} plans`} for your ${req.days}-day trip` : "No plan fits all your musts";
-  $("#results-sub").textContent = plans.length ? `Built from ${result.candidates} candidate itineraries in ${result.ms} ms. Scores are computed from each plan; higher is better.` : "";
+  $("#results-sub").textContent = plans.length ? `Rihla compared ${result.candidates} itineraries. Scores are computed from each plan; higher is better.` : "";
   $("#rejected").innerHTML = result.rejected.length ? `<details><summary>${result.rejected.length} candidate${result.rejected.length > 1 ? "s" : ""} dropped because a <b>Must</b> was not met</summary><ul>${result.rejected.slice(0, 12).map(r => `<li>${esc(r.name)}: ${esc(r.why)}</li>`).join("")}</ul></details>` : "";
   $$(".view-toggle button").forEach(b => {
     b.setAttribute("aria-pressed", String(b.dataset.view === view));
     b.onclick = () => { view = b.dataset.view; renderResults(state); };
   });
-  if (!plans.length) {
-    $("#plans").innerHTML = `<div class="card panel empty"><p>None of the candidate plans met every <b>Must</b>. Try turning one Must into Important, or add a day.</p><button class="btn btn-gold" data-go2="2">Adjust settings</button></div>`;
-    $("[data-go2]")?.addEventListener("click", () => document.querySelector('[data-go="2"]')?.click());
-    return;
-  }
   const dims = radarDims(req.prefs);
   if (view === "compare") { $("#plans").innerHTML = compareTable(plans, data, pr); icons(); bindOpen(state); return; }
   const usedHeroes = new Set();
@@ -92,7 +95,7 @@ export function renderResults(state) {
     const f = planFacts(p, data, usedHeroes);
     const m = p.scores.metrics;
     const weak = DIMENSIONS.filter(d => (pr[d.id] === "must" || pr[d.id] === "important") && m[d.id] < 45).slice(0, 2);
-    return `<article class="card plan-card">
+    return `<article class="card plan-card ${p.key === state.openPlan?.key ? "now" : ""}">
       <div class="art">${f.hero ? `<img src="${esc(f.hero.photo.thumb)}" alt="${esc(f.hero.name)}" loading="lazy">` : ""}
         <span class="rank">Plan ${p.rank}</span>
         <div class="zones">${[...new Set(p.segments.map(s => EMIRATE[data.stays.find(x => x.zone === s.zone)?.emirate] || s.zone))].join(" · ")}</div></div>
@@ -109,7 +112,7 @@ export function renderResults(state) {
         </div>
         ${scoreBars(m, dims.slice(0, 6))}
         ${weak.length ? `<div class="strengths">${weak.map(d => `<span class="weak">Weak: ${esc(d.label)}</span>`).join("")}</div>` : ""}
-        <div class="foot"><button class="btn btn-gold btn-sm" data-open="${esc(p.key)}" style="flex:1;justify-content:center"><i data-lucide="map"></i> Open plan</button></div>
+        <div class="foot"><button class="btn btn-gold btn-sm" data-open="${esc(p.key)}" style="flex:1;justify-content:center">${p.key === state.openPlan?.key ? "You are here" : "Take this one"}</button></div>
       </div></article>`;
   }).join("")}</div>`;
   icons();
@@ -118,7 +121,7 @@ export function renderResults(state) {
 }
 
 function bindOpen(state) {
-  $$("[data-open]").forEach(b => b.addEventListener("click", () => openDetail(state, state.result.plans.find(p => p.key === b.dataset.open))));
+  $$("[data-open]").forEach(b => b.addEventListener("click", () => { closeSheet(true); openDetail(state, state.result.plans.find(p => p.key === b.dataset.open)); }));
 }
 
 function heat(v) {

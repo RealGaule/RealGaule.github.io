@@ -3,16 +3,17 @@ import { $, $$, esc, store, icons, toast, setCurrency, getCurrency, enc, dec, DI
 import { DIMENSIONS, GROUPS, PRESETS, defaultPrefs, LEVELS } from "./engine/dims.js";
 import { prepareData, plan as runPlanner } from "./engine/plan.js";
 import { k2Online } from "./k2.js";
-import { setupWizard, show as showWizard, startPreset } from "./ui/wizard.js";
+import { setupWizard, ask as askWizard, review as reviewWizard, tripLine } from "./ui/wizard.js";
 import * as WM from "./engine/wizard-map.js";
-import { renderResults } from "./ui/results.js";
-import { openDetail, closeDetail } from "./ui/detail.js";
+import { openDetail } from "./ui/detail.js";
+import { go, view, setupStage, setGuard, fromHash as viewFromHash, reduced } from "./ui/stage.js";
+import { setupScene, travel, clockUAE } from "./ui/scene.js";
 import { setupExplore } from "./ui/explore.js";
 import { setupGallery } from "./ui/gallery.js";
 import { setupGlobe, countVisit } from "./ui/globe.js";
 import { setupVisitMap } from "./ui/visitmap.js";
 import { setupTransit } from "./ui/transit.js";
-import { setupAssistant } from "./ui/assistant.js";
+import { setupAssistant, hasLog } from "./ui/assistant.js";
 import { setupPartner } from "./ui/partner.js";
 
 const today = new Date();
@@ -30,7 +31,6 @@ export const state = {
   data: null,
   req: store.get("req", null) || freshReq(),
   result: null,
-  step: 1,
 };
 if (state.req.start < iso(today)) state.req.start = defaultStart();
 const save = () => store.set("req", state.req);
@@ -40,30 +40,38 @@ async function boot() {
   $("#currency").value = getCurrency();
   $("#currency").addEventListener("change", e => { setCurrency(e.target.value); rerenderMoney(); });
   $("#theme-btn").addEventListener("click", toggleTheme);
-  if (store.get("advisoryHidden", "") === iso(today)) $("#advisory").hidden = true;
-  $("#advisory-close").addEventListener("click", () => { $("#advisory").hidden = true; store.set("advisoryHidden", iso(today)); });
+  setupScene();
+  setupStage();
+  setGuard(v => v !== "work" && (v !== "plan" || !!state.openPlan) && (v !== "talk" || hasLog()));
+  const [v0, sub0] = viewFromHash();
   icons();
   try {
     const r = await fetch("data/rihla-data.json");
     state.data = prepareData(await r.json());
   } catch (e) {
-    $("#planner .wrap").insertAdjacentHTML("afterbegin", `<div class="card panel" role="alert">Could not load the travel data. Please reload the page.</div>`);
+    $(".home-in").insertAdjacentHTML("beforeend", `<div class="card panel" role="alert">Could not load the travel data. Please reload the page.</div>`);
     return;
   }
   $("#built-on").textContent = `Data compiled ${state.data.built}`;
-  heroStats();
   fromHash();
   state.partner = setupPartner(state, save);
   setupFineTune();
   setupWizard(state, {
     save, renderDims, renderPicked, applyPreset,
+    build: () => buildPlans(),
     reset: () => { state.req = freshReq(); state.result = null; save(); renderDims(); renderPicked("must", "mustSee"); renderPicked("skip", "exclude"); },
   });
   setupAssistant(state, {
-    go, save, renderPicked,
+    save, renderPicked, startTrip, working, build: () => buildPlans(),
+    fresh: () => { const keep = { stayZone: state.req.stayZone, stayName: state.req.stayName, arrive: state.req.arrive, depart: state.req.depart }; state.req = freshReq(); if (keep.stayZone) Object.assign(state.req, keep); },
     restoreReq: snap => { state.req = snap; save(); renderDims(); renderPicked("must", "mustSee"); renderPicked("skip", "exclude"); state.syncWizard?.(); },
   });
-  wireSteps();
+  $("#make-plans").addEventListener("click", () => buildPlans());
+  window.addEventListener("rihla-share", share);
+  window.addEventListener("rihla-adjust", () => go("ask", { run: () => reviewWizard() }));
+  window.addEventListener("rihla-view", e => onView(e.detail));
+  $("#home-resume").addEventListener("click", () => buildPlans({ keepEdits: true }));
+  setupExploreTabs();
   setupCredits();
   setupExplore(state);
   setupGallery(state);
@@ -72,12 +80,10 @@ async function boot() {
   setupTransit(state);
   countVisit();
   k2Online().then(ok => { state.k2 = ok; document.documentElement.classList.toggle("k2-on", ok); document.documentElement.classList.toggle("k2-off", !ok); });
-  // the 3D relief loads after the page is usable; the painted scene stays if it cannot
-  const idle = window.requestIdleCallback || (f => setTimeout(f, 600));
-  idle(() => import("./ui/hero3d.js").then(m => m.initHero3D()).catch(e => console.warn("3D hero:", e.message)), { timeout: 2500 });
   window.addEventListener("rihla-req", () => { renderPicked("must", "mustSee"); });
   if (state.pendingAutoPlan) { state.pendingAutoPlan = false; buildPlans(); }
-  else go(state.step || 1, false);
+  else if (v0 === "plan" && state.req.wz?.done?.length) buildPlans({ keepEdits: true, quick: true });
+  else go(["explore", "about"].includes(v0) || (v0 === "talk" && hasLog()) ? v0 : "home", { sub: sub0, push: false, effect: "fade" });
 }
 
 function toggleTheme() {
@@ -88,38 +94,44 @@ function toggleTheme() {
   window.dispatchEvent(new Event("rihla-theme"));
 }
 
-function heroStats() {
-  const d = state.data;
-  const em = new Set(d.pois.map(p => p.emirate));
-  $("#hero-stats").innerHTML = `<div><b>${d.pois.filter(p => p.status === "open" || p.status === "seasonal").length}</b>places checked</div>
-    <div><b>${em.size}</b>emirates</div><div><b>${DIMENSIONS.length}</b>dimensions</div><div><b>${d.stays.length}</b>areas to stay</div>`;
+// ------------------------------------------------------------------ what each screen needs when it appears
+function onView({ view: v, sub }) {
+  if (v === "home") {
+    travel(0);
+    $("#home-clock").textContent = `It's ${clockUAE()} in the UAE`;
+    const back = (state.req.wz?.done?.length || 0) >= 2, b = $("#home-resume");
+    b.hidden = !back;
+    if (back) b.innerHTML = `<i data-lucide="history"></i><span><b>Back to your trip</b> ${esc(tripLine(state.req).slice(0, 3).join(" · "))}</span><i data-lucide="arrow-right"></i>`;
+    icons();
+  }
+  if (v === "explore") showExplore(sub || "hub");
 }
 
-// ------------------------------------------------------------------ steps
-function wireSteps() {
-  $$(".step-tab").forEach(t => t.addEventListener("click", () => {
-    const s = +t.dataset.step;
-    if (s === 3 && !state.result) return buildPlans();
-    go(s);
-  }));
-  $$("[data-go]").forEach(b => b.addEventListener("click", () => go(+b.dataset.go)));
-  $("#make-plans").addEventListener("click", () => buildPlans());
-  $("#share-btn").addEventListener("click", share);
+let relief = false;
+function showExplore(sub) {
+  const sec = $(".v-explore");
+  sec.dataset.sub = sub;
+  $$(".ex-pane").forEach(p => (p.hidden = p.dataset.pane !== sub));
+  $$(".ex-tabs [data-ex]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.ex === sub)));
+  if (sub === "hub" && !relief) { relief = true; import("./ui/hero3d.js").then(m => m.initHero3D()).catch(e => console.warn("3D relief:", e.message)); }
+}
+function setupExploreTabs() {
+  $$("[data-ex]").forEach(b => b.addEventListener("click", () => go("explore", { sub: b.dataset.ex, run: () => {} , effect: "fade" })));
 }
 
-// step 1 = the guided planner, 2 = its review screen (from "Adjust"), 3 = the plans
-export function go(step, scroll = true) {
-  const panel = step === 3 ? 3 : 1;
-  state.step = panel;
-  closeDetail();
-  $$("[data-step-panel]").forEach(p => (p.hidden = +p.dataset.stepPanel !== panel));
-  $$(".step-tab").forEach(t => {
-    const s = +t.dataset.step;
-    t.setAttribute("aria-current", s === panel ? "step" : "false");
-    t.classList.toggle("done", s < panel);
-  });
-  if (step === 2) showWizard("review", { instant: !scroll });
-  if (scroll) $("#planner").scrollIntoView({ behavior: "smooth", block: "start" });
+// steps: the questions still to ask; got: what a sentence already told us
+function startTrip(steps = null, got = null) {
+  if (!steps) { steps = ["when", "who", "loves", "budget"]; }
+  if (!steps.length) return buildPlans();
+  if (got?.length) toast(`Got it: ${got.slice(0, 5).join(", ")}.`, 4200);
+  go("ask", { run: () => askWizard(steps) });
+}
+
+let workTimer = 0;
+function working(title, sub = "") {
+  clearInterval(workTimer);
+  $("#work-t").textContent = title; $("#work-s").textContent = sub;
+  if (view() !== "work") go("work", { effect: "fade" });
 }
 
 // ------------------------------------------------------------------ fine-tune (all dimensions, inside the review screen)
@@ -209,29 +221,32 @@ function renderPicked(prefix, key) {
 }
 
 // ------------------------------------------------------------------ build plans
-export async function buildPlans({ keepEdits = false } = {}) {
-  if (!keepEdits) { state.req.pins = {}; state.req.dayPace = {}; }
-  go(3);
-  $("#plans").innerHTML = `<div class="empty"><svg class="loading-star" viewBox="0 0 64 64"><path fill="currentColor" d="M32 4l7.4 10.6L52 12l-2.6 12.6L60 32l-10.6 7.4L52 52l-12.6-2.6L32 60l-7.4-10.6L12 52l2.6-12.6L4 32l10.6-7.4L12 12l12.6 2.6z"/></svg><p>Trying different trip shapes, checking opening hours and routes…</p></div>`;
-  $("#rejected").textContent = "";
-  await new Promise(r => setTimeout(r, 30));
-  const t0 = performance.now();
+export async function buildPlans({ keepEdits = false, quick = false } = {}) {
+  if (!keepEdits) { state.req.pins = {}; state.req.dayPace = {}; state.edits = {}; }
+  const t0 = performance.now(), open = state.data.pois.filter(p => p.status === "open" || p.status === "seasonal").length;
+  working("Planning your rihla", `Checking the hours of ${open} places for your dates`);
+  travel(1);
+  await new Promise(r => setTimeout(r, 420));          // let the screen settle: the planner blocks for a moment
   try {
     state.result = runPlanner(state.data, state.req);
   } catch (e) {
     console.error(e);
-    $("#plans").innerHTML = `<div class="card panel" role="alert">Something went wrong while planning (${esc(e.message)}). Try changing a setting.</div>`;
+    go("ask", { run: () => reviewWizard(`<b>Something went wrong while planning</b> (${esc(e.message)}). Try changing an answer.`) });
     return;
   }
-  state.result.ms = Math.round(performance.now() - t0);
   save();
-  history.replaceState(null, "", "#plans");
-  renderResults(state);
+  const { plans, rejected, candidates } = state.result;
+  if (!plans.length) {
+    go("ask", { run: () => reviewWizard(`<b>No plan meets every Must.</b> ${rejected.slice(0, 2).map(x => esc(x.why)).filter((x, i, a) => a.indexOf(x) === i).join("; ")}. Turn one Must into Important under “Fine-tune”, or add a day.`) });
+    return;
+  }
+  $("#work-s").textContent = `Compared ${candidates} routes, timing every stop`;
+  const wait = quick || reduced() ? 0 : Math.max(0, 1700 - (performance.now() - t0));
+  setTimeout(() => { if (view() === "work") openDetail(state, plans[0]); }, wait);
 }
 
 function rerenderMoney() {
-  if (state.result && !$("#step3").hidden) renderResults(state);
-  if (state.openPlan && !$("#detail").hidden) openDetail(state, state.openPlan, { keepTab: true });
+  if (view() === "plan" && state.openPlan) openDetail(state, state.openPlan, { keepTab: true });
   state.syncWizard?.();
 }
 

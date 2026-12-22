@@ -222,6 +222,18 @@ export function autoNotes(req) {
 }
 
 // tokens for the review sentence; each one links back to its step
+// where the traveler wants to stay, read from their own words: "4 days in Abu Dhabi" yes; "flying into Dubai", "Dubai Mall", "a day trip to Al Ain" no
+export const CITIES = [["dubai", "Dubai", "dubai"], ["abudhabi", "Abu Dhabi", "abu dhabi"], ["sharjah", "Sharjah", "sharjah"], ["alain", "Al Ain", "al ain"], ["rak", "Ras Al Khaimah", "ras al[- ]khaimah|rak"], ["fujairah", "Fujairah", "fujairah"]];
+const NOT_BEFORE = /\b(into|from|via|through|not|no|skip|avoid|without|near|louvre|guggenheim|land(ing)? (at|in)|arriv\w+ (at|in)|day ?trips? (to|in)|side trips? to|a day in|visited|been to) (the )?$/;
+const NOT_AFTER = /^( international)?( airport| mall| frame| fountain| creek| marina| aquarium| opera| museum| parks| miracle| safari| zoo| oasis| corniche| metro| already)\b/;
+export function whereFrom(text) {
+  const t = " " + String(text).toLowerCase().replace(/\s+/g, " ") + " ";
+  if (/\b(all (seven|7) emirates|whole (uae|country)|across the (uae|emirates)|road ?trip)\b/.test(t)) return [];
+  const named = re => [...t.matchAll(new RegExp("\\b(" + re + ")\\b", "g"))];
+  return CITIES.filter(([, , re]) => named(re).some(m => !NOT_BEFORE.test(t.slice(0, m.index)) && !NOT_AFTER.test(t.slice(m.index + m[0].length)))).map(c => c[0]);
+}
+export const whereText = req => (req.where || []).map(c => CITIES.find(x => x[0] === c)?.[1]).filter(Boolean).join(" & ");
+
 export function reviewTokens(req, data) {
   const loves = lovedIds(req);
   const musts = loves.filter(id => level(req, id) === "must");

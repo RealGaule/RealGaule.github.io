@@ -1,13 +1,15 @@
 // Rihla — the guided planner. One question per screen; a "ticket" beside it fills in as you answer,
 // with a small map of the places that fit. K2 Horizon is the fast lane: describe the trip in words and
-// the wizard skips what K2 already understood.
+// only what K2 could not tell is asked. The caravan behind the card moves on with every answer.
 import { $, $$, esc, store, icons, toast, money, EMIRATE } from "../util.js";
 import { DIMENSIONS, PRESETS } from "../engine/dims.js";
 import * as W from "../engine/wizard-map.js";
-import { parseWishes } from "../k2.js";
+import { go, view } from "./stage.js";
+import { travel } from "./scene.js";
 
 let S, H;                 // app state; hooks from app.js
-let cur = "intro";
+let cur = "when";
+let flow = null;          // the questions still to ask, in order; null = editing one answer from the review
 let LOVE = {};            // love id -> { img, credit }
 let geo = null;           // terrain.json (emirate outlines) for the ticket map
 let prevRows = {};
@@ -35,8 +37,16 @@ export function setupWizard(state, hooks) {
   S = state; H = hooks;
   S.req.wz = S.req.wz || {};
   $("#wz-prog").addEventListener("click", e => { const b = e.target.closest("[data-wz-go]"); if (b) show(b.dataset.wzGo); });
-  $("#wz-ticket").addEventListener("click", e => { const b = e.target.closest("[data-wz-go]"); if (b) show(b.dataset.wzGo); });
-  $("#wz-mini").addEventListener("click", () => show("review"));
+  $("#wz-ticket").addEventListener("click", e => { const b = e.target.closest("[data-wz-go]"); if (b) { flow = null; show(b.dataset.wzGo); } });
+  $("#wz-when").addEventListener("click", e => {
+    const b = e.target.closest("[data-where]");
+    if (!b) return;
+    const q = R(), k = b.dataset.where, had = q.where || [];
+    q.where = !k ? [] : had.includes(k) ? had.filter(x => x !== k) : [...had, k];
+    $$("[data-where]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.where ? q.where.includes(x.dataset.where) : !q.where.length)));
+    H.save();
+  });
+  $("#wz-mini").addEventListener("click", () => { flow = null; show("review"); });
   $("#wz-next").addEventListener("click", next);
   $("#wz-back").addEventListener("click", back);
   wireIntro();
@@ -49,66 +59,71 @@ export function setupWizard(state, hooks) {
   }).catch(() => {});
   fetch("data/terrain.json").then(r => r.json()).then(j => { geo = j; buildMap(); updateTicket(true); }).catch(() => {});
   S.syncWizard = () => { RENDER[cur]?.(); updateTicket(); };
-  show("intro", { instant: true });
+  show("when", { instant: true });
 }
 
-const order = ["intro", ...W.STEPS];
+// ask these questions, one at a time, then build
+export function ask(steps) { flow = steps; show(steps[0], { instant: true }); }
+export function review(note = "") { flow = null; show("review", { instant: true }); $("#wz-none").innerHTML = note; $("#wz-none").hidden = !note; }
+
+const order = W.STEPS;
 export function show(id, { instant = false } = {}) {
   const prev = cur; cur = id;
   const dir = order.indexOf(id) >= order.indexOf(prev) ? 1 : -1;
   $$(".wz-screen").forEach(s => (s.hidden = s.dataset.screen !== id));
   const el = $(`.wz-screen[data-screen="${id}"]`);
+  $("#wz-none").hidden = true;
+  if (view() === "ask" || flow) travel(flow ? .12 + .7 * flow.indexOf(id) / flow.length : .82);
   $("#wz").dataset.screen = id;
   RENDER[id]?.();
   renderProgress(); renderNav(); updateTicket();
   if (!instant) {
     if (!reduced()) { el.style.setProperty("--dx", `${dir * 28}px`); el.classList.remove("wz-in"); void el.offsetWidth; el.classList.add("wz-in"); }
-    const top = $("#wz").getBoundingClientRect().top;
-    if (top < 60 || top > innerHeight * 0.5) $("#planner").scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" });
     $("h2", el)?.focus({ preventScroll: true });
   }
 }
 export const current = () => cur;
 
 function next() {
-  if (cur === "intro") return show("when");
   W.markDone(R(), cur); H.save();
-  show(W.STEPS[W.STEPS.indexOf(cur) + 1] || "review");
+  if (!flow) return show("review");
+  const i = flow.indexOf(cur);
+  if (i + 1 < flow.length) show(flow[i + 1]); else H.build();
 }
 function back() {
-  const i = W.STEPS.indexOf(cur);
-  show(i <= 0 ? "intro" : W.STEPS[i - 1]);
+  if (!flow) return show("review");
+  const i = flow.indexOf(cur);
+  if (i > 0) show(flow[i - 1]); else go("home", { effect: "fade" });
 }
 
 function renderProgress() {
-  const r = R(), i = W.STEPS.indexOf(cur);
-  $("#wz-prog").innerHTML = W.STEPS.map((s, k) => {
+  const r = R(), steps = flow || [], i = steps.indexOf(cur);
+  $("#wz-prog").hidden = steps.length < 2;
+  $("#wz-prog").style.setProperty("--n", steps.length);
+  $("#wz-prog").innerHTML = steps.map((s, k) => {
     const done = W.isDone(r, s), k2 = r.wz?.k2?.includes(s);
     return `<li class="${s === cur ? "cur" : ""} ${done ? "done" : ""} ${k < i ? "past" : ""}">
       <button type="button" data-wz-go="${s}" aria-current="${s === cur ? "step" : "false"}" aria-label="${W.STEP_LABEL[s]}${done ? ", answered" : ""}${k2 ? " by K2" : ""}">
         <span class="node">${star()}${k2 ? `<span class="k2dot" title="Filled in by K2"></span>` : ""}</span><span class="lbl">${W.STEP_LABEL[s]}</span></button></li>`;
   }).join("");
-  $("#wz-prog").style.setProperty("--p", i < 0 ? 0 : i / (W.STEPS.length - 1));
+  $("#wz-prog").style.setProperty("--p", i < 1 ? 0 : i / (steps.length - 1));
 }
 
 function renderNav() {
-  const r = R(), i = W.STEPS.indexOf(cur);
-  $("#wz-nav").hidden = cur === "intro" || cur === "review";
-  $("#wz-count").textContent = i >= 0 && cur !== "review" ? `${i + 1} of ${W.STEPS.length - 1}` : "";
+  const r = R(), n = flow?.length || 0, i = flow ? flow.indexOf(cur) : -1, last = flow && i === n - 1;
+  $("#wz-nav").hidden = cur === "review";
+  $("#wz-count").textContent = n > 1 ? `${i + 1} of ${n}` : "";
   let label = "Next";
-  if (cur === "loves" && !W.lovedIds(r).length) label = "Skip for now";
-  if (cur === "must") label = r.mustSee.length ? "Review" : "Skip";
+  if (cur === "loves" && !W.lovedIds(r).length) label = "Surprise me";
+  if (last) label = "Build my plan";
+  if (!flow) label = "Done";
   $("#wz-next .lbl").textContent = label;
 }
 
-// ------------------------------------------------------------------ intro
+// ------------------------------------------------------------------ classic trips
 function wireIntro() {
-  $("#wz-go-q").addEventListener("click", () => show("when"));
-  // writing the trip in words happens in the one Rihla box at the top (assistant.js)
   $("#wz-presets").innerHTML = Object.entries(PRESETS).map(([k, p]) => `<button type="button" class="wz-chip" data-wz-preset="${k}">${esc(p.label)}</button>`).join("");
   $$("[data-wz-preset]").forEach(b => b.addEventListener("click", () => startPreset(b.dataset.wzPreset)));
-  $("#wz-resume-go").addEventListener("click", () => show("review"));
-  $("#wz-resume-new").addEventListener("click", () => { H.reset(); prevRows = {}; show("intro"); toast("Fresh start. Your previous answers are cleared."); });
 }
 
 export function startPreset(k) {
@@ -118,23 +133,13 @@ export function startPreset(k) {
   W.applyParty(r); W.applyDates(r); W.applyBudget(r);
   W.markDone(r, "loves"); W.markDone(r, "style");
   H.save(); H.renderDims();
-  show("when");
-  toast(`"${PRESETS[k].label}" set what you love and your style. Now: when are you going?`, 3600);
+  show("loves", { instant: true });
+  toast(`"${PRESETS[k].label}" set what you love and your style. Change anything you like.`, 3600);
 }
-
-function renderIntro() {
-  const r = R(), n = r.wz?.done?.length || 0;
-  const box = $("#wz-resume");
-  box.hidden = n < 2;
-  if (n >= 2) {
-    const t = W.reviewTokens(r, S.data);
-    $("#wz-resume-txt").textContent = [t.days, t.party, [...t.musts, ...t.loves].slice(0, 3).join(", ")].filter(Boolean).join(" · ");
-  }
-}
-
 
 // K2's reading of a trip description, as a list of changes (shared with the assistant)
-export const parsePreview = r => ({ changes: k2Changes(r), steps: W.stepsFromParse(r) });
+export const tripLine = r => { const t = W.reviewTokens(r, S.data); return [t.days + (W.whereText(r) ? ` in ${W.whereText(r)}` : ""), t.dates, t.party, [...t.musts, ...t.loves].slice(0, 2).join(", "), t.tier.toLowerCase()].filter(Boolean); };
+export const parsePreview = (r, text = "") => ({ changes: [...whereChange(text), ...k2Changes(r)], steps: W.stepsFromParse(r) });
 export function applyParsed(changes, steps) {
   applyK2(changes);
   const q = R();
@@ -144,6 +149,7 @@ export function applyParsed(changes, steps) {
   return W.firstOpen(q);
 }
 
+const whereChange = text => { const v = W.whereFrom(text); return v.length ? [{ kind: "where", v, text: `staying in ${W.whereText({ where: v })}` }] : []; };
 function k2Changes(r) {
   const changes = [];
   const lab = id => W.LOVE_LABEL[id] || DIMENSIONS.find(d => d.id === id)?.label || id;
@@ -169,6 +175,7 @@ function applyK2(changes) {
   const q = R();
   for (const c of changes) {
     if (c.kind === "pref") W.setLevel(q, c.k, c.v);
+    if (c.kind === "where") q.where = c.v;
     if (c.kind === "days") q.days = c.v;
     if (c.kind === "start") q.start = c.v;
     if (c.kind === "arr") { q.arrive.airport = c.v; if (!changes.some(x => x.kind === "dep")) q.depart.airport = c.v; }
@@ -201,6 +208,8 @@ function renderWhen() {
         <input type="range" class="wz-slider" id="wz-days-range" min="1" max="14" aria-labelledby="wz-days-l"></div>
     </div>
     <div class="wz-range" id="wz-range" aria-live="polite"></div>
+    ${r.stayZone ? "" : `<div class="wz-where" role="group" aria-label="Where do you want to stay?"><span class="wz-k">Stay in</span>
+      <button type="button" class="wz-chip" data-where="" aria-pressed="${!r.where?.length}">You choose for me</button>${W.CITIES.map(([k, n]) => `<button type="button" class="wz-chip" data-where="${k}" aria-pressed="${!!r.where?.includes(k)}">${n}</button>`).join("")}</div>`}
     <div class="wz-climate" id="wz-climate"></div>
     <details class="wz-flights" id="wz-flights">
       <summary><span class="ic"><i data-lucide="plane-landing"></i></span><span><b>Flights</b> <span id="wz-fl-sum" class="muted"></span></span><span class="wz-link">Change</span></summary>
@@ -271,7 +280,8 @@ function renderWho() {
       <span class="tx"><b>Someone uses a wheelchair</b><span>Rihla then keeps to step-free places</span></span><span class="sw" aria-hidden="true"></span></button>
     <ul class="wz-auto" id="wz-who-auto"></ul>`;
   $$("#wz-who [data-quick]").forEach(b => b.addEventListener("click", () => {
-    Object.assign(r.party, W.QUICK_PARTY.find(q => q.id === b.dataset.quick).p); W.applyParty(r); H.save(); syncWho();
+    Object.assign(r.party, W.QUICK_PARTY.find(q => q.id === b.dataset.quick).p); W.applyParty(r); H.save(); syncWho(); bump(b);
+    if (flow) setTimeout(() => cur === "who" && next(), reduced() ? 0 : 420);   // one tap answers the question
   }));
   $$("#wz-who [data-party]").forEach(b => b.addEventListener("click", () => {
     const k = b.dataset.party; r.party[k] = Math.max(0, Math.min(9, r.party[k] + +b.dataset.d)); W.applyParty(r); H.save(); syncWho();
@@ -430,7 +440,7 @@ function syncSugg() {
 
 // ------------------------------------------------------------------ review
 function wireReview() {
-  $("#wz-sentence").addEventListener("click", e => { const b = e.target.closest("[data-wz-go]"); if (b) show(b.dataset.wzGo); });
+  $("#wz-sentence").addEventListener("click", e => { const b = e.target.closest("[data-wz-go]"); if (b) { flow = null; show(b.dataset.wzGo); } });
   $("#wz-fine").addEventListener("toggle", () => { if (!$("#wz-fine").open) { renderReview(); updateTicket(); } });
   $("#dims").addEventListener("click", () => setTimeout(() => { updateTicket(); }, 0));
 }
@@ -520,4 +530,4 @@ function setupPhotoCredits(loves) {
   el.innerHTML = "Photos: " + loves.map(x => `<a href="${esc(x.credit.page)}" target="_blank" rel="noopener">${esc(x.credit.where)}</a> (${esc(x.credit.author)}, ${esc(x.credit.license)})`).join("; ") + ". Wikimedia Commons.";
 }
 
-const RENDER = { intro: renderIntro, when: renderWhen, who: renderWho, loves: renderLoves, style: renderStyle, budget: renderBudget, must: renderMust, review: renderReview };
+const RENDER = { when: renderWhen, who: renderWho, loves: renderLoves, style: renderStyle, budget: renderBudget, must: renderMust, review: renderReview };
