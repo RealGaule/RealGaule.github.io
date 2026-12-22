@@ -4,7 +4,7 @@
 // existing plan is shown as a card first and needs a tap; every applied change can be undone.
 import { $, $$, esc, icons, toast, CAT_ICON } from "../util.js";
 import * as A from "../engine/assist.js";
-import { askK2, parseWishes, quota } from "../k2.js";
+import { askK2, parseWishes, toEnglish, quota } from "../k2.js";
 import { parsePreview, applyParsed, current as wizardScreen } from "./wizard.js";
 import { proposeEdit, applyEdit, undoEdit } from "./detail.js";
 import { runCheck, checkReport, previewReport, reportView, traceHTML, reportAction, checkMap, CHECK_EXAMPLES } from "./checker.js";
@@ -135,7 +135,7 @@ function renderChips() {
     const c = chips[+b.dataset.i];
     if (c.door === "plan") return H.startTrip();
     if (c.door) return setIntent(c.door);
-    send(c.text, ["edit", "check", "fill"].includes(c.mode) ? c.mode : A.route(c.text, { planOpen: !!openPlan() }));
+    say(c.text, ["edit", "check", "fill"].includes(c.mode) ? c.mode : null);
   }));
   icons();
 }
@@ -155,7 +155,19 @@ function grow() { const t = $("#ast-in"); t.style.height = "auto"; t.style.heigh
 function submit() {
   const t = $("#ast-in").value.trim();
   if (!t) return;
-  send(t, intent === "check" ? "check" : A.route(t, { planOpen: !!openPlan() }));
+  say(t, intent === "check" ? "check" : null);
+}
+const beside = () => ["plan", "explore"].includes(view());     // the box sits under a plan or a map
+// a message in another language is put into English first: the search and the routing read English; the answer comes back in the traveler's language
+async function say(t, m = null) {
+  if (busy) return;
+  if (m === "check" || A.looksLikeItinerary(t) || !A.isForeign(t)) return send(t, m || A.route(t, { planOpen: !!openPlan() }));
+  busy = true; $("#ast-send").disabled = true;
+  if (beside()) { openDock(true); typing("ask"); } else if (view() === "home") H.working("One moment…", "Rihla is reading your message");
+  else typing("ask");
+  const en = await toEnglish(t).catch(() => null);
+  busy = false; typing(null);
+  return send(t, m || A.route(en || t, { planOpen: !!openPlan() }), en || t);
 }
 function push(m) { log.push(m); if (log.length > 40) { log = log.slice(-40); actions.clear(); } SS.set("chat", log); return log.length - 1; }
 function save() { SS.set("chat", log); }
@@ -164,26 +176,27 @@ function history() {
   return log.filter(m => m.text).slice(-7, -1).map(m => ({ role: m.who === "me" ? "user" : "assistant", text: String(m.text).slice(0, 400) }));
 }
 
-async function send(text, m) {
+async function send(text, m, en = null) {
   if (busy) return;
   if (m === "edit" && !openPlan()) m = "ask";
   text = String(text).trim().slice(0, m === "check" ? 12000 : 600);
   if (!text) return;
+  en = en || text;
   // a trip told on the first screen, or in a conversation without a plan, is set up straight away
-  const fresh = m === "fill" && !docked();
+  const fresh = m === "fill" && !beside();
   if (view() === "home") log = [];
   push({ who: "me", text, mode: m });
   $("#ast-in").value = ""; grow();
   busy = true; $("#ast-send").disabled = true;
-  if (fresh) { try { await tellTrip(text); } finally { busy = false; $("#ast-send").disabled = false; renderChips(); } return; }
+  if (fresh) { try { await tellTrip(en); } finally { busy = false; $("#ast-send").disabled = false; renderChips(); } return; }
   // the answer gets the stage; beside a plan or a map, the conversation opens over the bottom edge
-  if (docked() && m !== "check") openDock(true); else if (view() !== "talk") await go("talk");
+  if (beside() && m !== "check") openDock(true); else if (view() !== "talk") await go("talk");
   renderLog(); renderChips(); typing(m);
   try {
-    if (m === "fill") await doFill(text);
-    else if (m === "edit") await doEdit(text);
+    if (m === "fill") await doFill(en);
+    else if (m === "edit") await doEdit(en);
     else if (m === "check") await doCheck(text);
-    else await doAsk(text);
+    else await doAsk(text, en);
   } finally {
     busy = false; $("#ast-send").disabled = false;
     typing(null); renderLog(); renderChips();
@@ -216,10 +229,12 @@ async function tellTrip(text) {
   }
 }
 
-async function doAsk(text) {
+async function doAsk(text, en = text) {
   const ctx = context();
-  const facts = A.retrieve(text, S.data, { req: S.req, plan: ctx.plan, plans: ctx.plans });
-  const trip = A.tripContext(S.req, S.data, ctx);
+  const facts = A.retrieve(en, S.data, { req: S.req, plan: ctx.plan, plans: ctx.plans });
+  // the settings start from defaults: until the traveler has said something, they are not "your trip"
+  const known = ctx.plan || ctx.plans || S.req.wz?.done?.length || S.req.mustSee.length;
+  const trip = known ? A.tripContext(S.req, S.data, ctx) : { note: "The traveller has not told us about a trip yet. Do not assume dates, days or company.", page: ctx.where };
   const factIds = new Set((facts.places || []).map(p => p.id));
   try {
     if (quota.limited) { const e = new Error("daily limit"); e.limited = true; throw e; }
@@ -228,9 +243,9 @@ async function doAsk(text) {
     const ids = [...new Set([...(r.places || []).filter(id => factIds.has(id)), ...A.placesNamed(g.text, S.data)])].slice(0, 5);
     push({ who: "ai", text: g.text || "I couldn't put together a checked answer to that. Try asking about a specific place, month or way of getting around.",
       places: ids, note: g.dropped.length ? "I left out a detail I couldn't match to Rihla's checked data." : "",
-      follow: r.followups || [], suggest: r.suggest === "fill" || (r.suggest === "edit" && ctx.plan) ? r.suggest : null, ask: text });
+      follow: r.followups || [], suggest: (r.suggest === "fill" && A.tripSigns(en) >= 2) || (r.suggest === "edit" && ctx.plan) ? r.suggest : null, ask: en });
   } catch (e) {
-    const local = A.localAnswer(text, facts);
+    const local = A.localAnswer(en, facts);
     const why = e.limited ? "Today's AI limit for your connection is used up, so this comes straight from Rihla's records." : `K2 isn't answering right now (${e.message}).`;
     push({ who: "ai", text: local ? `${why}\n${local}` : `${why} The planner, maps and place pages all work without it.`,
       places: (facts.places || []).slice(0, 3).map(p => p.id), offline: true });

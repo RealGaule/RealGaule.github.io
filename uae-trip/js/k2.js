@@ -28,6 +28,8 @@ async function call(path, body, timeoutMs = 90000) {
   } finally { clearTimeout(t); }
 }
 
+// any language -> English, so the site's own search and routing understand it
+export const toEnglish = text => call("/translate", { text }, 25000).catch(e => { if (e.limited) throw e; return call("/translate", { text }, 25000); }).then(r => r.en);   // K2 is sometimes busy: one retry
 export const parseWishes = text => call("/parse", { text });
 // itinerary checker: pasted text -> "date | start | end | place" lines; one step of the agent loop (tools run in the browser)
 export const extractItinerary = text => call("/extract", { text }, 60000);

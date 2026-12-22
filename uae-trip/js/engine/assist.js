@@ -192,7 +192,16 @@ function namedIn(p, t) {
   return names.some(re => re.test(t));
 }
 
+// "somewhere less touristy": answered from each place's off-the-beaten-path score, not from the words
+const OFFBEAT = /\b(hidden (gems?|places?|spots?|corners?)|(lesser|less|little|not (so |very |well[- ]?)?)[- ]?known|unknown (places?|spots?)|off[- ]the[- ]beaten[- ](path|track)|off ?beat|under ?rated|unusual|undiscovered|secret|niche|(less|not|non|without)[- ](so )?(too )?(touristy|crowded|crowds|popular|mainstream)|(away from|avoid(ing)?|no|fewer) (the )?(crowds?|tourists)|locals? (go|love|secret)|unique (places?|spots?))\b/g;
+export const wantsOffbeat = text => String(text || "").toLowerCase().search(OFFBEAT) >= 0;
+// written in another language (the search below knows English only)
+const FOREIGN = /(?<!\p{L})(qué|que|dónde|cómo|cuál|cuándo|hay|días|où|quels?|quelles?|comment|est-ce|jours|avec|wo|welche|gibt|wie|und|tage|dove|quali|giorni|onde|quais|dias|nerede|hangi|gün|apa|dimana|hari|lugares|playa|museos?)(?!\p{L})/giu;
+export const isForeign = text => /[^\P{L}\p{Script=Latin}]|[¿¡]/u.test(text) || (String(text).match(FOREIGN) || []).length >= 2;
+
 export function retrieve(text, data, ctx = {}) {
+  const offbeat = wantsOffbeat(text);
+  if (offbeat) text = String(text).toLowerCase().replace(OFFBEAT, " ").replace(/\b(attractions?|sights?|sightseeing|spots?|destinations?|tourists?|touristy|recommend\w*|suggest\w*)\b/g, " ");
   const t = String(text || "").toLowerCase();
   const q = tokens(text, { expand: true });
   const ix = indexes(data);
@@ -231,6 +240,12 @@ export function retrieve(text, data, ctx = {}) {
   else if (maxName >= 3) scored = scored.filter(r => r.n >= 0.6 * maxName);
   else if ((topical && !hasCat) || planDays) scored = [];
   scored.sort((a, b) => b.x - a.x);
+  if (offbeat && maxName < 3 && !exactIds.size) {
+    const kinds = new Set([...Object.values(TAG_WORDS).join(" ").split(" ").map(stem), ...P.docs.map(d => stem(d.p.category))]), own = q.some(w => kinds.has(w)), em = Object.keys(EMIRATE).find(k => t.includes(EMIRATE[k].toLowerCase())), n = {};
+    scored = P.docs.map((d, i) => ({ p: d.p, x: 2 * (d.p.offbeat || 0) + (own ? 0.6 * base[i] : 0) + 0.3 * (d.p.signature || 0) - 0.5 * (d.p.crowd?.level || 0) + (d.p.confidence === "low" ? -1 : 0), hit: base[i] > 0 }))
+      .filter(r => r.p.offbeat >= 2 && r.p.status === "open" && (!em || r.p.emirate === em) && (!own || r.hit)).sort((a, b) => b.x - a.x)
+      .filter(r => em || (n[r.p.emirate] = (n[r.p.emirate] || 0) + 1) <= 2);   // spread over the country
+  }
   const top = scored[0]?.x || 0;
   let places = scored.filter(r => r.x >= Math.max(1.5, top * 0.38)).slice(0, maxName >= 3 ? 4 : 6).map(r => r.p);
 
@@ -248,7 +263,7 @@ export function retrieve(text, data, ctx = {}) {
     for (const id of ids) { const p = data.poisById?.get(id) || data.pois.find(x => x.id === id); if (p && !have.has(id)) { places.push(p); have.add(id); } }
     places = places.slice(0, 10);
   }
-  if (places.length) facts.places = places.map((p, i) => poiRecord(p, { full: i < 7 }));
+  if (places.length) facts.places = places.map((p, i) => ({ ...poiRecord(p, { full: i < 7 }), ...(offbeat && p.offbeat >= 2 ? { lesser_known: true } : {}) }));
 
   // restaurants
   if (topic.food || (ix.food.docs.some(d => t.includes(shortName(d.p.name).toLowerCase())))) {
@@ -411,7 +426,7 @@ export function ground(reply, source) {
   const lines = String(reply || "").split(/\n/).map(line => {
     const bullet = line.match(/^\s*([-*•]|\d+\.)\s+/);
     const body = bullet ? line.slice(bullet[0].length) : line;
-    const kept = body.split(/(?<=[.!?])\s+(?=[A-Z"(])/).filter(keepSentence).join(" ");
+    const kept = body.split(/(?<=[.!?؟])\s+(?=[\p{Lu}\p{Lo}"(])|(?<=[。！？])/u).filter(keepSentence).join(" ").replace(/(?<=[。！？]) /g, "");
     return kept ? (bullet ? "- " + kept : kept) : null;
   }).filter(x => x !== null);
   return { text: lines.join("\n").replace(/\n{3,}/g, "\n\n").trim(), dropped };
