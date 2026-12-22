@@ -148,7 +148,7 @@ function renderLeft() {
   const el = $("#ast-left");
   if (!el) return;
   if (quota.limited) { el.textContent = "Limit reached"; el.title = "Today's AI limit for your connection is used up; answers come from Rihla's records"; el.className = "ast-left low"; el.hidden = false; return; }
-  if (quota.left === null) { el.hidden = true; return; }
+  if (quota.left === null || quota.left > 50) { el.hidden = true; return; }        // a count matters only when it is running out
   el.hidden = false;
   el.textContent = `${quota.left} left today`;
   el.className = "ast-left" + (quota.left <= 5 ? " low" : "");
@@ -342,10 +342,10 @@ async function doAsk(text, en = text) {
       places: ids, note: g.dropped.length ? "I left out a detail I couldn't match to Rihla's checked data." : "",
       follow: r.followups || [], suggest: (r.suggest === "fill" && A.tripSigns(en) >= 2) || (r.suggest === "edit" && ctx.plan) ? r.suggest : null, ask: en });
   } catch (e) {
-    const local = A.localAnswer(en, facts);
-    const why = e.limited ? "Today's AI limit for your connection is used up, so this comes straight from Rihla's records." : `K2 isn't answering right now (${e.message}).`;
-    push({ who: "ai", text: local ? `${why}\n${local}` : `${why} The planner, maps and place pages all work without it.`,
-      places: (facts.places || []).slice(0, 3).map(p => p.id), offline: true });
+    const L = A.localWords(text), local = A.localAnswer(en, facts, S.data, L);
+    const why = e.limited ? L.limited : L.down;
+    push({ who: "ai", text: local ? `${why}\n${local}` : `${why} ${L.none}`,
+      places: (facts.places || []).slice(0, facts.places?.some(p => p.lesser_known) ? 5 : 3).map(p => p.id), offline: true });
   }
 }
 

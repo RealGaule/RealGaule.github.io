@@ -195,7 +195,7 @@ function namedIn(p, t) {
 
 // "somewhere less touristy": answered from each place's off-the-beaten-path score, not from the words
 const OFFBEAT = /\b(hidden (gems?|places?|spots?|corners?)|(lesser|less|little|not (so |very |well[- ]?)?)[- ]?known|unknown (places?|spots?)|off[- ]the[- ]beaten[- ](path|track)|off ?beat|under ?rated|unusual|undiscovered|secret|niche|(less|not|non|without)[- ](so )?(too )?(touristy|crowded|crowds|popular|mainstream)|(away from|avoid(ing)?|no|fewer) (the )?(crowds?|tourists)|locals? (go|love|secret)|unique (places?|spots?))\b/g;
-export const wantsOffbeat = text => String(text || "").toLowerCase().search(OFFBEAT) >= 0;
+export const wantsOffbeat = text => String(text || "").toLowerCase().search(OFFBEAT) >= 0 || /小众|冷门|人少|鲜为人知|غير معروفة|غير مشهورة|أماكن مخفية/.test(text || "");
 // written in another language (the search below knows English only)
 const FOREIGN = /(?<!\p{L})(qué|que|dónde|cómo|cuál|cuándo|hay|días|où|quels?|quelles?|comment|est-ce|jours|avec|wo|welche|gibt|wie|und|tage|dove|quali|giorni|onde|quais|dias|nerede|hangi|gün|apa|dimana|hari|lugares|playa|museos?)(?!\p{L})/giu;
 export const isForeign = text => /[^\P{L}\p{Script=Latin}]|[¿¡]/u.test(text) || (String(text).match(FOREIGN) || []).length >= 2;
@@ -451,18 +451,39 @@ export function placesNamed(text, data, max = 6) {
 }
 
 // ------------------------------------------------------------------ local answers (no K2)
-export function localAnswer(text, facts) {
-  const lines = [];
-  for (const p of (facts.places || []).slice(0, 3)) {
-    const bits = [p.status ? `Status: ${p.status}.` : "", p.hours ? `Hours: ${p.hours}` : "", p.price ? `Price: ${p.price}` : "", /\b(wear|dress|cover)/i.test(text) && p.dress_code ? `Dress: ${p.dress_code}` : ""].filter(Boolean);
-    lines.push(`- ${p.name} (${p.emirate}): ${bits.join(" ") || p.about}`);
+// The records' notes are written for checking, not for travelers: only the description, the hours table and the price are shown.
+const LOCAL = {
+  en: { head: "From Rihla's checked data:", hours: "Hours", price: "Price", dress: "Dress", daily: "daily", closed: "closed", booked: "by booking", allday: "open all day", free: "free", foot: "Hours can change. Tap a place for details and sources.",
+    limited: "Today's AI limit for your connection is used up, so this comes straight from Rihla's records.", down: "K2 isn't answering right now, so this comes straight from Rihla's records.", none: "The planner, maps and place pages all work without it.", days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] },
+  zh: { head: "以下来自 Rihla 核对过的资料（地点介绍暂时只有英文）：", hours: "开放时间", price: "价格", dress: "着装", daily: "每天", closed: "休息", booked: "需预约", allday: "全天开放", free: "免费", foot: "开放时间可能有变，点开地点可以看详情和来源。",
+    limited: "你的网络今天的 AI 次数用完了，下面直接用 Rihla 的资料回答。", down: "K2 暂时没有回应，下面直接用 Rihla 的资料回答。", none: "行程规划、地图和地点页面都可以照常使用。", days: ["周一", "周二", "周三", "周四", "周五", "周六", "周日"] },
+};
+export const localWords = text => (/\p{Script=Han}/u.test(text) && !/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text) ? LOCAL.zh : LOCAL.en);
+export function hoursLine(p, L = LOCAL.en) {
+  const day = d => { const h = p.hours?.[d]; return h === "24h" ? L.allday : !h ? "" : h.length ? h.map(x => x.join("–")).join(", ") : L.closed; };
+  const all = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].map(day);
+  if (all.every(x => !x)) return p.booking === "required" ? L.booked : "";
+  if (all.every(x => x === all[0])) return all[0] === L.allday ? all[0] : `${L.daily} ${all[0]}`;
+  const runs = [];
+  all.forEach((x, i) => { const r = runs[runs.length - 1]; if (r && r.x === x) r.b = i; else runs.push({ x, a: i, b: i }); });
+  return runs.filter(r => r.x).map(r => `${L.days[r.a]}${r.b > r.a ? `–${L.days[r.b]}` : ""} ${r.x}`).join("; ");
+}
+export function localAnswer(text, facts, data = null, L = LOCAL.en) {
+  const lines = [], found = facts.places || [];
+  for (const f of found.slice(0, found.some(p => p.lesser_known) ? 5 : 3)) {
+    const p = data?.pois.find(x => x.id === f.id);
+    const about = (String(p?.description || f.about || "").match(/^.+?[.!?](?=\s+[A-Z]|$)/) || [f.about])[0];
+    const a = p?.price_aed, h = p && hoursLine(p, L);
+    const bits = [f.status ? `(${f.status})` : "", about, h ? `${L.hours}: ${h}.` : "", a ? `${L.price}: ${a.max ? `AED ${a.min === a.max ? a.min : `${a.min}–${a.max}`}` : L.free}.` : "",
+      /\b(wear|dress|cover)/i.test(text) && f.dress_code ? `${L.dress}: ${f.dress_code}` : ""];
+    lines.push(`- ${f.name} (${f.emirate}): ${bits.filter(Boolean).join(" ")}`);
   }
-  const n = facts.notes || {};
+  const n = facts.notes || {}, places = lines.length;
   for (const c of (n.climate || []).slice(0, 2)) lines.push(`- ${c.month} in ${c.place}: highs around ${c.avg_high_c} °C, lows ${c.avg_low_c} °C, sea ${c.sea_c} °C, about ${c.rain_days} rainy days; sunset ${c.sunset}.`);
   if (n.ramadan?.length) lines.push(`- Ramadan ${n.ramadan[0].year}: ${n.ramadan[0].start} to ${n.ramadan[0].end}${n.ramadan[0].approx ? " (approximate, set by moon sighting)" : ""}.`);
-  if (n.rules?.length && !(facts.places || []).some(p => p.dress_code)) lines.push(...n.rules.slice(0, 2).map(r => `- ${r}`));
+  if (n.rules?.length && !found.some(p => p.dress_code)) lines.push(...n.rules.slice(0, 2).map(r => `- ${r}`));
   for (const r of (facts.restaurants || []).slice(0, 2)) lines.push(`- ${r.name} (${r.emirate}, ${r.cuisine}): ${r.why}`);
-  return lines.length ? `From Rihla's checked data:\n${lines.join("\n")}` : "";
+  return lines.length ? `${L.head}\n${lines.join("\n")}${places ? `\n${L.foot}` : ""}` : "";
 }
 
 // ------------------------------------------------------------------ nudges and quick questions
