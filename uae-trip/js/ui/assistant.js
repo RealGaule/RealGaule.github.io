@@ -7,7 +7,7 @@ import * as A from "../engine/assist.js";
 import { askK2, parseWishes, quota } from "../k2.js";
 import { parsePreview, applyParsed, show as showWizard, current as wizardScreen } from "./wizard.js";
 import { proposeEdit, applyEdit, undoEdit } from "./detail.js";
-import { runCheck, checkReport, traceHTML, reportAction, CHECK_EXAMPLES } from "./checker.js";
+import { runCheck, checkReport, previewReport, reportView, traceHTML, reportAction, CHECK_EXAMPLES } from "./checker.js";
 
 let S, H;                       // app state; hooks { go, restoreReq, renderPicked, save }
 let mode = "ask", manual = false, busy = false;
@@ -198,12 +198,12 @@ function renderChips() {
   if (busy) chips = [];
   else if (last?.who === "ai" && last.follow?.length && !last.card) chips = last.follow.map(t => (typeof t === "string" ? { label: t, text: t, mode: "ask" } : t));
   else if (!log.length && (ctx.where === "top" || ctx.where.startsWith("wizard"))) chips = [
-    { label: "Plan: family of four, January", text: FILL_EXAMPLES[1].text.replace("February", "January"), mode: "fill" },
-    { label: "Check an itinerary (example)", text: CHECK_EXAMPLES[1].text, mode: "check" },
-    { label: "Is the Louvre Abu Dhabi open on Mondays?", text: "Is the Louvre Abu Dhabi open on Mondays?", mode: "ask" }];
+    { title: "Plan a trip", label: "Family of four, five days in January", text: FILL_EXAMPLES[1].text.replace("February", "January"), mode: "fill" },
+    { title: "Check an itinerary", label: "Ras Al Khaimah at New Year, from a chatbot", text: CHECK_EXAMPLES[1].text, mode: "check" },
+    { title: "Ask a question", label: "Is the Louvre Abu Dhabi open on Mondays?", text: "Is the Louvre Abu Dhabi open on Mondays?", mode: "ask" }];
   else chips = A.nudge({ ...ctx, req: S.req }).chips;
   chips = chips.filter(c => (c.mode !== "edit" || ctx.plan) && c.text);   // the box itself takes a sentence: no "plan from one sentence" chip
-  $("#ast-chips").innerHTML = chips.map((c, i) => `<button type="button" class="ast-chip ${c.mode}" data-i="${i}">${c.mode !== "ask" ? `<i data-lucide="${MODES[c.mode].icon}"></i>` : ""}${esc(c.label)}</button>`).join("");
+  $("#ast-chips").innerHTML = chips.map((c, i) => `<button type="button" class="ast-chip ${c.mode}${c.title ? " start" : ""}" data-i="${i}">${c.mode !== "ask" || c.title ? `<i data-lucide="${MODES[c.mode].icon}"></i>` : ""}${c.title ? `<span><b>${esc(c.title)}</b>${esc(c.label)}</span>` : esc(c.label)}</button>`).join("");
   $("#ast-chips").hidden = !chips.length;
   $$("#ast-chips [data-i]").forEach(b => b.addEventListener("click", () => {
     const c = chips[+b.dataset.i];
@@ -342,12 +342,14 @@ async function doCheck(text) {
   typing(null);
   const i = push({ who: "ai", text: "", check: { trace: [], live: "Reading your itinerary…" } });
   renderLog();
-  const res = await runCheck(S, text, (trace, live) => {
+  // in the page (not the floating panel) the report grows below the fold: bring its start to the top
+  if (!isOpen()) setTimeout(() => $(`#ast-log [data-i="${i}"]`)?.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" }), 60);
+  const res = await runCheck(S, text, (trace, live, itin) => {
     log[i].check = { trace: trace.map(t => ({ ...t })), live };
     const el = $(`#ast-log [data-i="${i}"] .ck-live`);
-    if (el) { el.innerHTML = traceHTML(trace, live); icons(); scrollLog(); }
+    if (el) { el.innerHTML = traceHTML(trace, live); if (itin) el.insertAdjacentHTML("afterend", `<div class="ck-early">${previewReport(S, itin)}</div>`); icons(); showMsg(i); }
   });
-  log[i].check = res; save();
+  log[i].check = res; save(); focusMsg = i;
 }
 
 // ------------------------------------------------------------------ rendering
@@ -430,10 +432,15 @@ function renderLog() {
       ${m.note ? `<div class="ast-note"><i data-lucide="shield-check"></i>${esc(m.note)}</div>` : ""}</div>`);
   });
   lg.innerHTML = html.join("");
+  $("#ast-panel").classList.toggle("has-report", log.some(m => m.check));
+  $("#ast-panel").classList.toggle("has-log", log.length > 0);
   if (busy && !log[log.length - 1]?.check) typing(log[log.length - 1]?.mode || "ask");
   icons();
-  scrollLog();
+  if (focusMsg !== null && focusMsg === log.length - 1) { const i = focusMsg; showMsg(i); requestAnimationFrame(() => showMsg(i)); } else { focusMsg = null; scrollLog(); }
 }
+// a report is read from its top, not from its last line
+let focusMsg = null;
+function showMsg(i) { const lg = $("#ast-log"), el = $(`#ast-log [data-i="${i}"]`); if (el) lg.scrollTop = el.offsetTop - lg.offsetTop - 8; }
 // instant, not smooth: Chrome cancels a running smooth page scroll when another element starts one
 function scrollLog() { const lg = $("#ast-log"); lg.scrollTop = lg.scrollHeight; requestAnimationFrame(() => { lg.scrollTop = lg.scrollHeight; }); }
 
@@ -471,6 +478,7 @@ function onLogClick(e) {
     return;
   }
   if (d.goplan) { if (phone()) close(); H.go(1); return; }
+  if (d.ckv) { reportView(b.closest(".ast-msg"), d.ckv); return; }
   if (d.ck) { const i = +b.closest("[data-i]")?.dataset.i; reportAction(d.ck, log[i]?.check, S); return; }
   if (d.suggest !== undefined) {
     const m = log[+d.suggest]; const kind = m.suggest; m.suggest = null; save();

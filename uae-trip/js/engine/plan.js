@@ -306,7 +306,7 @@ function planDay(ctx, req, geo, pool, used, base, day, kind, util, catCount, for
   if (!bestDay) return { items: [], visits: [], opt, empty: true };
   for (const p of bestDay.set) { used.add(p.id); catCount.set(p.category, (catCount.get(p.category) || 0) + 1); }
   if (bestDay.set.some(p => geo.drive(base, p.id).min > FAR)) seg.farLeft--;
-  return { items: bestDay.sched.items, visits: bestDay.set.map(p => p.id), opt, end: bestDay.sched.end };
+  return { items: bestDay.sched.items, visits: bestDay.sched.items.filter(i => i.type === "visit").map(i => i.id), opt, end: bestDay.sched.end };
 }
 
 // ------------------------------------------------------------------ skeletons

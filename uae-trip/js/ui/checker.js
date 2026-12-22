@@ -5,6 +5,7 @@ import { esc, toast } from "../util.js";
 import { extractItinerary, agentStep } from "../k2.js";
 import { runAgent, parseExtract } from "../engine/agent.js";
 import { checkItinerary, toMin, WHEELCHAIR_RE } from "../engine/check.js";
+import { checkBoard, diffStops } from "./timeline.js";
 
 const EXAMPLES = [
   { label: "Dubai in July", text: `Day 1 — Monday 12 July 2027
@@ -33,7 +34,8 @@ const KIND = { closed_temporarily: "Closed", closed_permanently: "Closed for goo
 export const CHECK_EXAMPLES = EXAMPLES;
 export const traceHTML = (trace, live) => `<ol class="ck-steps">${trace.map(t => `<li class="${t.err ? "err" : ""}"><i data-lucide="${ICON[t.tool] || "dot"}"></i><b>${esc(LABEL[t.tool] || t.tool)}</b><span>${esc(t.view)}</span><em>${t.s.toFixed(1)} s</em></li>`).join("")}${live ? `<li class="live"><i data-lucide="loader"></i><b>Working</b><span>${esc(live)}</span><em></em></li>` : ""}</ol>`;
 
-// Runs the whole check. onStep(trace) is called after every step so the caller can redraw.
+// Runs the whole check. onStep(trace, live, itin) is called after every step so the caller can redraw; itin is there as soon
+// as the text is read, so the timeline shows seconds in, while the agent still works on the fix.
 export async function runCheck(state, text, onStep = () => {}) {
   const t0 = performance.now(), trace = [];
   const add = (tool, view, err = false) => { trace.push({ tool, view, s: (performance.now() - t0) / 1000, err }); onStep(trace, null); };
@@ -45,7 +47,7 @@ export async function runCheck(state, text, onStep = () => {}) {
     if (!n) throw new Error("no places found in the text");
     if (WHEELCHAIR_RE.test(text)) itin.wheelchair = true;
     add("extract", `Found ${n} place${n > 1 ? "s" : ""} over ${itin.days.length} day${itin.days.length > 1 ? "s" : ""}`);
-    onStep(trace, "Checking every stop…");
+    onStep(trace, "Working out a fix…", itin);
     const taskId = "ck" + Date.now().toString(36);
     res = await runAgent({ task: "Check this itinerary:\n\n" + text, data: state.data, itinerary: itin, today: new Date().toISOString().slice(0, 10),
       onStep: s => { trace.push({ tool: s.tool, view: s.view, s: (performance.now() - t0) / 1000 }); onStep(trace, s.tool === "finish" ? null : "Thinking about the fix…"); },
@@ -62,24 +64,38 @@ export function checkReport(state, chk0) {
   const { itin, final: fin, ok } = chk0;
   if (!itin?.days?.length) return `<p class="muted">Rihla could not read places from that text. Try a list with one place per line, with dates and times.</p>`;
   const chk = checkItinerary(itin, state.data);
-  const hard = chk.issues.filter(i => i.severity === "hard"), soft = chk.issues.filter(i => i.severity === "soft");
-  const unmatched = chk.stops.filter(s => !s.id).map(s => s.name);
+  const hard = chk.issues.filter(i => i.severity === "hard");
   const fixFor = (i) => (fin?.problems || []).find(p => p.day === i.day && (p.place || "").toLowerCase().includes(String(i.stop || "").toLowerCase().slice(0, 12)))?.fix;
-  const issueCard = (i, sev) => `<li class="ck-issue ${sev}"><div class="ck-issue-h"><span class="tag ${sev === "hard" ? "warn" : ""}">${esc(KIND[i.kind] || i.kind)}</span> <b>Day ${i.day}</b> · ${esc(i.stop || "")}</div>
-      <p>${esc(i.text)}</p>${fixFor(i) ? `<p class="ck-fix"><i data-lucide="wand-2"></i> ${esc(fixFor(i))}</p>` : ""}
-      ${i.evidence ? `<p class="small muted">Rihla data checked ${esc(i.evidence.last_checked)}${i.evidence.source ? ` · <a href="${esc(i.evidence.source)}" target="_blank" rel="noopener">source</a>` : ""}${i.evidence.confidence === "low" ? " · low confidence" : ""}${i.match === "weak" ? " · place guessed from the description" : ""}</p>` : ""}</li>`;
   const fixed = fin?.fixed_itinerary?.days?.length ? fin.fixed_itinerary : null;
   const fixChk = fixed ? checkItinerary(fixed, state.data, { wheelchair: !!itin.wheelchair }) : null;
-  return `
-    <div class="ck-stats"><div><b>${chk.summary.checked}</b><span>of ${chk.summary.visits} stops checked</span></div><div class="${hard.length ? "bad" : "good"}"><b>${hard.length}</b><span>problem${hard.length === 1 ? "" : "s"}</span></div><div><b>${soft.length}</b><span>warning${soft.length === 1 ? "" : "s"}</span></div></div>
+  const diff = fixed ? diffStops(chk.stops, fixChk.stops) : null;
+  const left = fixChk?.summary.hard || 0;
+  return `${stats(chk)}
     ${fin?.summary ? `<p>${esc(clip(fin.summary))}</p>` : !ok ? `<p class="muted small">The agent did not finish a fix; the check below comes straight from Rihla's data.</p>` : ""}
-    ${hard.length ? `<ul class="ck-issues">${hard.map(i => issueCard(i, "hard")).join("")}</ul>` : `<p class="ck-ok"><i data-lucide="check-circle-2"></i> No problems in the stops Rihla could check.</p>`}
-    ${soft.length ? `<details class="ck-soft"><summary>${soft.length} warning${soft.length === 1 ? "" : "s"}</summary><ul class="ck-issues">${soft.map(i => issueCard(i, "soft")).join("")}</ul></details>` : ""}
-    ${unmatched.length ? `<p class="small muted">Not in Rihla's data, so not checked: ${unmatched.map(esc).join(" · ")}</p>` : ""}
-    ${fixed ? `<div class="ck-fixed"><h4><i data-lucide="shield-check"></i> Corrected itinerary <span class="tag ${fixChk.summary.hard ? "warn" : "ok"}">re-checked: ${fixChk.summary.hard ? fixChk.summary.hard + " problem" + (fixChk.summary.hard > 1 ? "s" : "") : "no problems"}</span></h4>
-      ${fixed.days.map(d => `<div class="ck-day"><b>${esc(d.date)}</b><ul>${d.stops.map(s => `<li><span>${esc([s.start, s.end].filter(Boolean).join("–"))}</span> ${esc(s.place)}</li>`).join("")}</ul></div>`).join("")}
-      <div class="ck-act"><button type="button" class="btn btn-ghost btn-sm" data-ck="ics"><i data-lucide="calendar-plus"></i> Add to calendar</button><button type="button" class="btn btn-ghost btn-sm" data-ck="copy"><i data-lucide="copy"></i> Copy</button></div>
-      <p class="small muted">Nothing is booked. Rihla's data was checked on the dates shown.</p></div>` : ""}`;
+    ${hard.length ? "" : `<p class="ck-ok"><i data-lucide="check-circle-2"></i> No problems in the stops Rihla could check.</p>`}
+    ${fixed ? `<div class="ck-toggle" role="group" aria-label="Which itinerary to show">
+      <button type="button" data-ckv="before" aria-pressed="true">Your plan<span class="${hard.length ? "bad" : "ok"}">${count(hard.length)}</span></button>
+      <button type="button" data-ckv="after" aria-pressed="false">Corrected plan<span class="${left ? "bad" : "ok"}">${count(left)}</span></button></div>` : ""}
+    <div data-ckp="before">${checkBoard(chk, state.data, { kind: KIND, fix: i => fixFor(i) || "" })}</div>
+    ${fixed ? `<div data-ckp="after" hidden>${checkBoard(fixChk, state.data, { kind: KIND, change: diff.change })}
+      ${diff.removed.length ? `<p class="small muted">Taken out: ${diff.removed.map(s => esc(s.name)).join(" · ")}</p>` : ""}
+      <div class="ck-act"><button type="button" class="btn btn-gold btn-sm" data-ck="ics"><i data-lucide="calendar-plus"></i> Add to calendar</button><button type="button" class="btn btn-ghost btn-sm" data-ck="copy"><i data-lucide="copy"></i> Copy</button></div>
+      <p class="small muted">Re-checked against the same data. Nothing is booked.</p></div>
+      <button type="button" class="btn btn-gold btn-sm ck-see" data-ckv="after"><i data-lucide="shield-check"></i> See the corrected plan</button>` : ""}`;
+}
+const count = n => (n ? `${n} problem${n > 1 ? "s" : ""}` : "no problems");
+const stats = chk => { const { checked, visits, hard, soft } = chk.summary; return `<div class="ck-stats"><div><b>${checked}</b><span>of ${visits} stops checked</span></div><div class="${hard ? "bad" : "good"}"><b>${hard}</b><span>problem${hard === 1 ? "" : "s"}</span></div><div><b>${soft}</b><span>warning${soft === 1 ? "" : "s"}</span></div></div>`; };
+
+// what the checker alone finds, shown while the agent is still working
+export function previewReport(state, itin) {
+  const chk = checkItinerary(itin, state.data);
+  return stats(chk) + checkBoard(chk, state.data, { kind: KIND });
+}
+// switch a report between the pasted and the corrected plan
+export function reportView(msg, v) {
+  msg.querySelectorAll("[data-ckp]").forEach(p => (p.hidden = p.dataset.ckp !== v));
+  msg.querySelectorAll(".ck-toggle [data-ckv]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.ckv === v)));
+  const see = msg.querySelector(".ck-see"); if (see) see.hidden = v === "after";
 }
 export function reportAction(kind, chk0, state) {
   const fixed = chk0?.final?.fixed_itinerary;

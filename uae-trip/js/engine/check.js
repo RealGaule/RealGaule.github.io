@@ -237,6 +237,7 @@ export function checkItinerary(itin, data, { geo = data.geo, wheelchair = !!itin
           let dr = walk ? { min: Math.max(3, Math.round(crow * 1.3 / 4.8 * 60)), km: crow * 1.3 } : geo.drive(prev.id, p.id);
           if (!walk && dr.km >= LONG_KM) dr = { ...dr, min: Math.round(dr.min * LONG_F) };
           const gap = st - prev.end, short = dr.min - Math.max(0, gap);
+          rec.travel = { from: prev.name, leave: prev.end, min: dr.min, km: Math.round(dr.km * 10) / 10, gap, walk, late: Math.max(0, short) };   // for the timeline view
           const how = walk ? `a ${dr.min}-minute walk` : `about ${dr.min} min by car (${Math.round(dr.km)} km) without traffic`;
           if (short > LATE) add("hard", "transfer", di + 1, label, `From ${prev.name} to ${p.name} is ${how}; the plan allows ${Math.max(0, gap)} min.`, p, { need_min: dr.min, gap_min: gap, km: dr.km, walk });
           else if (short > BUFFER) add("soft", "tight_transfer", di + 1, label, `From ${prev.name} to ${p.name} is ${how}; the plan allows ${Math.max(0, gap)} min, so you would arrive about ${short} min late.`, p, { need_min: dr.min, gap_min: gap, km: dr.km, walk });

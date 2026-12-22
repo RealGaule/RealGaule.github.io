@@ -2,6 +2,7 @@
 import { $, $$, esc, icons, money, EMIRATE, fmtMin } from "../util.js";
 import { DIMENSIONS, GROUPS, defaultPrefs } from "../engine/dims.js";
 import { openDetail } from "./detail.js";
+import { drawRoutes } from "./routemap.js";
 
 const SHORT = { budget_fit: "Budget", value: "Value", luxury: "Luxury", relaxed: "Relaxed", late_starts: "Late starts",
   few_moves: "Few moves", low_transit: "Less transit", landmark: "Landmarks", culture: "Culture", museum: "Museums", desert: "Desert",
@@ -31,6 +32,11 @@ export function radarSVG(metrics, dims, color = "var(--gold)", size = 240) {
     ${dims.map((d, i) => { const [x, y] = pt(i, R * Math.max(0.04, (metrics[d] ?? 0) / 100)); return `<circle cx="${x}" cy="${y}" r="2.6" fill="${color}"/>`; }).join("")}
     ${dims.map((d, i) => { const [x, y] = pt(i, R + 17); const anchor = Math.abs(x - cx) < 8 ? "middle" : x > cx ? "start" : "end"; return `<text x="${x}" y="${y + 3}" text-anchor="${anchor}">${esc(lab(d))}</text>`; }).join("")}
   </svg>`;
+}
+
+// one bar per dimension the traveler cares about (or the usual ones), same order on every card
+export function scoreBars(m, dims) {
+  return `<ul class="sb">${dims.map(id => `<li class="${m[id] < 45 ? "low" : ""}"><span>${esc(SHORT[id] || id)}</span><i><b style="width:${Math.max(2, m[id])}%"></b></i><em>${m[id]}</em></li>`).join("")}</ul>`;
 }
 
 function ring(score) {
@@ -94,19 +100,21 @@ export function renderResults(state) {
       <div class="body">
         <h3>${esc(p.name)}</h3>
         <p class="why">${esc(whyText(p, data, req.prefs))}</p>
+        <div class="rm" data-route="${esc(p.key)}"></div>
         <div class="kpis">
           <div class="kpi"><div class="k">Per person</div><div class="v">${money(p.cost.perPerson)}</div></div>
           <div class="kpi"><div class="k">Stops</div><div class="v">${f.visits.length} in ${f.emirates.size} emirate${f.emirates.size > 1 ? "s" : ""}</div></div>
           <div class="kpi"><div class="k">On the road</div><div class="v">${fmtMin(f.travel)}</div></div>
           <div class="kpi"><div class="k">Hotels</div><div class="v">${f.moves + 1}</div></div>
         </div>
-        ${radarSVG(m, dims)}
-        <div class="strengths">${dims.filter(d => m[d] >= 70).slice(0, 3).map(d => `<span>${esc(DIMENSIONS.find(x => x.id === d).label)}</span>`).join("")}${weak.map(d => `<span class="weak">Weak: ${esc(d.label)}</span>`).join("")}</div>
+        ${scoreBars(m, dims.slice(0, 6))}
+        ${weak.length ? `<div class="strengths">${weak.map(d => `<span class="weak">Weak: ${esc(d.label)}</span>`).join("")}</div>` : ""}
         <div class="foot"><button class="btn btn-gold btn-sm" data-open="${esc(p.key)}" style="flex:1;justify-content:center"><i data-lucide="map"></i> Open plan</button></div>
       </div></article>`;
   }).join("")}</div>`;
   icons();
   bindOpen(state);
+  drawRoutes(new Map(plans.map(p => [p, $(`[data-route="${CSS.escape(p.key)}"]`)])), data);
 }
 
 function bindOpen(state) {

@@ -2,10 +2,14 @@
 import { $, $$, esc, icons, money, moneyRange, toast, fmtDate, fmtMin, EMIRATE, CAT_ICON, MODE_ICON, MODE_LABEL, DAY_COLORS, store } from "../util.js";
 import { planOne, hhmm, placeUtility } from "../engine/plan.js";
 import { DIMENSIONS, defaultPrefs } from "../engine/dims.js";
-import { radarSVG, radarDims, whyText, planFacts } from "./results.js";
+import { radarDims, scoreBars, whyText, planFacts } from "./results.js";
+import { dayStrip } from "./timeline.js";
+import { openIntervals } from "../engine/check.js";
 import { narrate, editPlan, guardText, k2Online } from "../k2.js";
 
-let map = null, layers = [], ctl3d = null;
+let map = null, layers = [], pins = new Map(), ctl3d = null;
+let focusDay = null, follow = true, spy = null;   // the day the map shows; whether it follows the itinerary as you scroll
+const wide = matchMedia("(min-width: 1001px)");
 let mapMode = store.get("mapMode", "2d");
 let tab = "itinerary";
 const shortName = n => n.split(/\s[—–-]\s|\s\(/)[0].trim();
@@ -13,7 +17,7 @@ const shortName = n => n.split(/\s[—–-]\s|\s\(/)[0].trim();
 // ------------------------------------------------------------------ open / close
 export function closeDetail() {
   const d = $("#detail");
-  if (d && !d.hidden) { d.hidden = true; d.innerHTML = ""; if (map) { map.remove(); map = null; } ctl3d?.destroy(); ctl3d = null; }
+  if (d && !d.hidden) { d.hidden = true; d.innerHTML = ""; if (map) { map.remove(); map = null; } spy?.disconnect(); ctl3d?.destroy(); ctl3d = null; }
 }
 
 export function openDetail(state, plan, { keepTab = false, quiet = false } = {}) {
@@ -42,6 +46,13 @@ export function openDetail(state, plan, { keepTab = false, quiet = false } = {})
         <button class="btn btn-ghost btn-sm" id="ics-btn"><i data-lucide="calendar-plus"></i> Calendar</button>
       </div>
     </div>
+    <div class="fact-strip">
+      <details class="fs-match"><summary><b>${plan.scores.overall}</b><span>match <i data-lucide="chevron-down"></i></span></summary><div class="fs-pop card">${scoreBars(plan.scores.metrics, radarDims(req.prefs))}<p class="small muted">Computed from this plan; higher is better.</p></div></details>
+      <div><b>${f.visits.length}</b><span>stops</span></div>
+      <div><b>${fmtMin(f.travel)}</b><span>on the road</span></div>
+      <div><b>≈ ${money(plan.cost.perPerson)}</b><span>per person</span></div>
+      <div><b>${moneyRange(plan.cost.min, plan.cost.max)}</b><span>total, without flights</span></div>
+    </div>
     <div class="tabs no-print" role="tablist">
       ${[["itinerary", "list-ordered", "Itinerary"], ["map", "map", "Map"], ["stay", "bed-double", "Where to stay"], ["budget", "wallet", "Budget"], ["notes", "info", "Good to know"]]
         .map(([k, i, l]) => `<button role="tab" data-tab="${k}" aria-selected="${tab === k}"><i data-lucide="${i}"></i>${l}</button>`).join("")}
@@ -49,28 +60,17 @@ export function openDetail(state, plan, { keepTab = false, quiet = false } = {})
     <div class="detail-layout">
       <div>
         <div data-tabpanel="itinerary" ${tab !== "itinerary" ? "hidden" : ""}>${itinerary(plan, state)}</div>
-        <div data-tabpanel="map" ${tab !== "map" ? "hidden" : ""}>
-          <div class="map-mode no-print" role="group" aria-label="Map type"><button data-mode="2d" aria-pressed="true"><i data-lucide="map"></i>Map</button><button data-mode="3d" aria-pressed="false"><i data-lucide="mountain"></i>3D terrain</button></div>
-          <div id="map" role="region" aria-label="Map of the plan"></div><div id="map3d" role="region" aria-label="3D terrain map of the plan" hidden></div>
-          <div class="map3d-bar" id="map3d-bar" hidden></div><div class="map-legend" id="map-legend"></div></div>
+        <div data-tabpanel="map" ${tab !== "map" ? "hidden" : ""}></div>
         <div data-tabpanel="stay" ${tab !== "stay" ? "hidden" : ""}>${stays(plan, state)}</div>
         <div data-tabpanel="budget" ${tab !== "budget" ? "hidden" : ""}>${budget(plan, state)}</div>
         <div data-tabpanel="notes" ${tab !== "notes" ? "hidden" : ""}>${notes(plan, state)}</div>
       </div>
-      <aside class="side-sticky">
-        <div class="card panel">
-          <div style="display:flex;justify-content:space-between;align-items:baseline"><h3>Match ${plan.scores.overall}/100</h3><span class="muted small">${f.visits.length} stops</span></div>
-          ${radarSVG(plan.scores.metrics, radarDims(req.prefs))}
-          <div class="kpis" style="margin-top:8px">
-            <div class="kpi"><div class="k">Total</div><div class="v">${moneyRange(plan.cost.min, plan.cost.max)}</div></div>
-            <div class="kpi"><div class="k">Per person</div><div class="v">≈ ${money(plan.cost.perPerson)}</div></div>
-          </div>
-        </div>
-        <div class="card panel chat-card no-print">
-          <h3 style="display:flex;gap:8px;align-items:center"><i data-lucide="wand-sparkles" style="width:18px"></i> Change this plan</h3>
-          <p class="small muted" style="margin:4px 0 10px">Tell Rihla in your own words, e.g. <i>"make day 2 lighter"</i> or <i>"add Jebel Jais"</i>. Every change is re-checked and can be undone.</p>
-          <button type="button" class="btn btn-indigo btn-sm" id="ask-change"><i data-lucide="message-square"></i> Ask Rihla to change it</button>
-        </div>
+      <aside class="side-map no-print">
+        <div class="card map-card" id="map-panel">
+          <div class="map-top"><div class="map-mode" role="group" aria-label="Map type"><button data-mode="2d" aria-pressed="true"><i data-lucide="map"></i>Map</button><button data-mode="3d" aria-pressed="false"><i data-lucide="mountain"></i>3D terrain</button></div>
+            <button type="button" class="btn btn-indigo btn-sm" id="ask-change"><i data-lucide="message-square"></i> Change this plan</button></div>
+          <div id="map" role="region" aria-label="Map of the plan"></div><div id="map3d" role="region" aria-label="3D terrain map of the plan" hidden></div>
+          <div class="map3d-bar" id="map3d-bar" hidden></div><div class="map-legend" id="map-legend"></div></div>
       </aside>
     </div>`;
   icons();
@@ -81,16 +81,65 @@ export function openDetail(state, plan, { keepTab = false, quiet = false } = {})
   $("#undo-edits")?.addEventListener("click", () => { delete state.edits[plan.key]; rebuild(state, plan); });
   $("#ask-change").addEventListener("click", () => window.dispatchEvent(new CustomEvent("rihla-open-assistant", { detail: { hint: "What should change in this plan?" } })));
   bindStopTools(state, plan);
-  if (tab === "map") initMap(plan, state);
+  if (wide.matches && tab === "map") tab = "itinerary";
+  if (!keepTab) { focusDay = null; follow = true; }
+  if (focusDay >= plan.days.length) focusDay = null;
+  placeMap(plan, state);
+  wide.onchange = () => { if (!el.hidden) { if (wide.matches && tab === "map") showTab("itinerary", plan, state); placeMap(plan, state); } };
+  watchDays(plan);
   if (!quiet) $("#detail").scrollIntoView({ behavior: keepTab ? "auto" : "smooth", block: "start" });
   loadNarration(state, plan);
 }
 
 function showTab(k, plan, state) {
-  tab = k;
+  tab = k; setTimeout(() => watchDays(plan));
   $$(".tabs [data-tab]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === k)));
   $$("[data-tabpanel]").forEach(p => (p.hidden = p.dataset.tabpanel !== k));
-  if (k === "map") { if (!map) initMap(plan, state); else setTimeout(() => map.invalidateSize(), 50); }
+  if (k === "map") { if (!map) initMap(plan, state); else setTimeout(() => { map.invalidateSize(); showDay(plan, focusDay); }, 50); }
+}
+
+// ------------------------------------------------------------------ the map beside the itinerary
+// wide screens: the map stays next to every tab; phones: it is a tab of its own. One panel, moved between the two places.
+function placeMap(plan, state) {
+  const panel = $("#map-panel"), home = wide.matches ? $(".side-map") : $('[data-tabpanel="map"]');
+  if (panel.parentElement !== home) home.prepend(panel);
+  if (!map && (wide.matches || tab === "map")) initMap(plan, state);
+  else if (map) setTimeout(() => map?.invalidateSize(), 60);
+}
+const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// day: a day index, or null for the whole trip
+function showDay(plan, day) {
+  focusDay = day;
+  $$("#map-legend [data-layer]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.layer === (day === null ? "all" : String(day)))));
+  if (!map) return;
+  layers.forEach((g, i) => { if (day === null || i === day) g.addTo(map); else map.removeLayer(g); });
+  const pts = (day === null ? layers : [layers[day]]).flatMap(g => g._pts);
+  if (pts.length && $("#map").offsetWidth) map.fitBounds(pts, { padding: [36, 36], maxZoom: 14, animate: !still(), duration: .5 });
+}
+function watchDays(plan) {
+  spy?.disconnect();
+  if (!wide.matches || tab !== "itinerary") return;
+  let last = focusDay, timer;
+  // the day crossing the upper third of the window is the one being read
+  spy = new IntersectionObserver(es => {
+    const e = es.filter(x => x.isIntersecting).pop();
+    if (!e || !follow) return;
+    const day = +e.target.id.slice(4);
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (day !== last || focusDay !== day) { last = day; showDay(plan, day); } }, 160);
+  }, { rootMargin: "-30% 0px -65% 0px" });
+  $$('[data-tabpanel="itinerary"] .day').forEach(x => spy.observe(x));
+}
+function litStop(id, on) {
+  pins.get(id)?.getElement()?.classList.toggle("lit", on);
+  pins.get(id)?.setZIndexOffset(on ? 1000 : 0);
+}
+function gotoStop(id) {
+  const el = document.getElementById("stop-" + id);
+  if (!el) return;
+  el.scrollIntoView({ behavior: still() ? "auto" : "smooth", block: "center" });
+  el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
 }
 
 // ------------------------------------------------------------------ 3D terrain view
@@ -139,6 +188,12 @@ function transferLine(t, data, title) {
     <span class="muted">(${esc(shortName(a?.name || a?.code || ""))} → ${esc(shortName(b?.name || ""))})</span></span></li>`;
 }
 
+function openText(p, date) {
+  const iv = openIntervals(p, date);
+  if (!iv?.length) return "";
+  return iv.some(([a, b]) => b - a >= 1440) ? "Open 24 hours" : `Open ${iv.map(([a, b]) => `${hhmm(a)}–${hhmm(b)}`).join(", ")}`;
+}
+
 function stopCard(p, it, d, state) {
   const tags = [];
   if (p.booking === "required") tags.push(`<span class="tag warn"><i data-lucide="ticket"></i>Book ahead</span>`);
@@ -150,12 +205,13 @@ function stopCard(p, it, d, state) {
   if (p.setting === "outdoor") tags.push(`<span class="tag"><i data-lucide="sun"></i>Outdoors</span>`);
   if (p.wheelchair === "yes") tags.push(`<span class="tag ok"><i data-lucide="accessibility"></i>Step-free</span>`);
   const price = p.price_aed ? (p.price_aed.max === 0 ? "Free" : moneyRange(p.price_aed.min, p.price_aed.max)) : "Price not published";
-  return `<li><span class="time">${hhmm(it.at)}</span><span class="dot" style="border-color:${DAY_COLORS[d.i % DAY_COLORS.length]}"></span>
+  const n = d.visits.indexOf(p.id) + 1, open = it.hoursAssumed ? "" : openText(p, d.date);
+  return `<li class="visit" id="stop-${p.id}" data-stop="${p.id}"><span class="time">${hhmm(it.at)}</span><span class="dot num" style="background:${DAY_COLORS[d.i % DAY_COLORS.length]}">${n}</span>
     <div class="stop">
       <div class="thumb">${p.photo ? `<img src="${esc(p.photo.thumb)}" alt="" loading="lazy">` : `<i data-lucide="${CAT_ICON[p.category] || "map-pin"}"></i>`}</div>
       <div>
         <h4>${esc(p.name)}</h4>
-        <div class="sub"><span>${esc(EMIRATE[p.emirate])}</span><span>${fmtMin(it.dur)}</span><span>${esc(price)}${p.price_aed?.note ? ` <span title="${esc(p.price_aed.note)}">ⓘ</span>` : ""}</span><span>until ${hhmm(it.at + it.dur)}</span></div>
+        <div class="sub"><span>${esc(EMIRATE[p.emirate])}</span><span>${fmtMin(it.dur)}</span><span>${esc(price)}${p.price_aed?.note ? ` <span title="${esc(p.price_aed.note)}">ⓘ</span>` : ""}</span><span>until ${hhmm(it.at + it.dur)}</span>${open ? `<span class="open-hrs"><i data-lucide="clock"></i>${open}</span>` : ""}</div>
         <div class="desc">${esc(p.description)}</div>
         ${p.tips?.length ? `<div class="small muted">Tip: ${esc(p.tips[0])}</div>` : ""}
         <div class="tags">${tags.join("")}</div>
@@ -193,6 +249,7 @@ function itinerary(plan, state) {
         <div><h3 data-day-title="${d.i}">${esc(dayTitle(d, data))}</h3><div class="meta">${fmtDate(d.date)} · base: ${esc(base?.name || d.zone)}${d.kind.move ? " · moving day" : ""}${d.ramadan ? " · Ramadan" : ""}</div>
         ${d.events?.length ? `<div class="meta">On now: ${d.events.map(esc).join(", ")}</div>` : ""}</div>
         <div class="wx">${wx}</div></div>
+      ${dayStrip(d, data, DAY_COLORS[d.i % DAY_COLORS.length], d.hot)}
       <div class="day-body"><div class="day-text" data-day-text="${d.i}" hidden></div>
         <ul class="tl">${transferLine(d.transfer, data, d.kind.arrival ? "arrive" : "move")}${items || `<li><span class="time"></span><span class="dot"></span><div class="muted">${d.kind.departure ? "Departure day — time to pack and get to the airport." : "Free time: rest at the hotel, the pool or the beach."}</div></li>`}${transferLine(d.depTransfer, data, "depart")}</ul>
       </div></section>`;
@@ -283,8 +340,8 @@ function initMap(plan, state) {
   map = L.map("map", { scrollWheelZoom: false });
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors', maxZoom: 19, className: dark ? "tiles-dark" : "" }).addTo(map);
-  layers = [];
-  const all = [];
+  layers = []; pins = new Map();
+  const star = '<svg viewBox="0 0 64 64" width="30" height="30"><path fill="#1d2550" stroke="#f3d58a" stroke-width="3" d="M32 4l7.4 10.6L52 12l-2.6 12.6L60 32l-10.6 7.4L52 52l-12.6-2.6L32 60l-7.4-10.6L12 52l2.6-12.6L4 32l10.6-7.4L12 12l12.6 2.6z"/></svg>';
   plan.days.forEach(d => {
     const col = DAY_COLORS[d.i % DAY_COLORS.length];
     const g = L.layerGroup();
@@ -292,30 +349,32 @@ function initMap(plan, state) {
     const pts = [[base.lat, base.lon]];
     (d.visits || []).forEach((id, k) => {
       const p = data.poisById.get(id);
-      pts.push([p.lat, p.lon]); all.push([p.lat, p.lon]);
-      const icon = L.divIcon({ className: "", iconSize: [28, 34], iconAnchor: [14, 32], html: `<svg class="pin" viewBox="0 0 28 34"><path d="M14 33C14 33 2 20 2 12a12 12 0 0 1 24 0c0 8-12 21-12 21z" fill="${col}" stroke="#fff" stroke-width="2"/><text x="14" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="#fff" font-family="Inter,sans-serif">${d.i + 1}</text></svg>` });
-      L.marker([p.lat, p.lon], { icon, title: p.name, alt: p.name }).bindPopup(`<b>${esc(p.name)}</b><br>Day ${d.i + 1}, stop ${k + 1}<br><a href="${placeLink(p)}" target="_blank" rel="noopener">Directions</a>`).addTo(g);
+      pts.push([p.lat, p.lon]);
+      const icon = L.divIcon({ className: "pin-box", iconSize: [28, 34], iconAnchor: [14, 32], html: `<svg class="pin" viewBox="0 0 28 34"><path d="M14 33C14 33 2 20 2 12a12 12 0 0 1 24 0c0 8-12 21-12 21z" fill="${col}" stroke="#fff" stroke-width="2"/><text x="14" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="#fff" font-family="Inter,sans-serif">${k + 1}</text></svg>` });
+      const m = L.marker([p.lat, p.lon], { icon, title: p.name, alt: `Day ${d.i + 1}, stop ${k + 1}: ${p.name}` })
+        .bindPopup(`<b>${esc(p.name)}</b><br>Day ${d.i + 1}, stop ${k + 1}<br><a href="${placeLink(p)}" target="_blank" rel="noopener">Directions</a>`).addTo(g);
+      m.on("click", () => { if (wide.matches && tab === "itinerary") gotoStop(id); });
+      pins.set(id, m);
     });
-    pts.push([base.lat, base.lon]);
-    if (pts.length > 2) L.polyline(pts, { color: col, weight: 3, opacity: .8, dashArray: "6 6" }).addTo(g);
-    g.addTo(map); layers.push(g);
+    g._pts = pts.slice();
+    if (pts.length > 1) L.polyline([...pts, pts[0]], { color: col, weight: 3, opacity: .8, dashArray: "6 6", interactive: false }).addTo(g);
+    layers.push(g);
   });
   plan.segments.forEach(s => {
     const b = data.geo.point("stay:" + s.zone);
-    all.push([b.lat, b.lon]);
-    L.marker([b.lat, b.lon], { icon: L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [15, 15], html: `<svg viewBox="0 0 64 64" width="30" height="30"><path fill="#1d2550" stroke="#f3d58a" stroke-width="3" d="M32 4l7.4 10.6L52 12l-2.6 12.6L60 32l-10.6 7.4L52 52l-12.6-2.6L32 60l-7.4-10.6L12 52l2.6-12.6L4 32l10.6-7.4L12 12l12.6 2.6z"/></svg>` }), title: "Hotel area" })
+    L.marker([b.lat, b.lon], { icon: L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [15, 15], html: star }), title: "Hotel area" })
       .bindPopup(`<b>Stay: ${esc(b.name)}</b><br>${s.nights} night${s.nights > 1 ? "s" : ""}`).addTo(map);
   });
-  if (all.length) map.fitBounds(all, { padding: [30, 30] });
-  else map.setView([25.2, 55.3], 9);
-  $("#map-legend").innerHTML = plan.days.map(d => `<button aria-pressed="true" data-layer="${d.i}"><i style="background:${DAY_COLORS[d.i % DAY_COLORS.length]}"></i>Day ${d.i + 1}</button>`).join("") + `<span class="small muted" style="align-self:center">Dashed lines show the order, not the road.</span>`;
+  map.setView([25.2, 55.3], 9, { animate: false });
+  $("#map-legend").innerHTML = `<button data-layer="all">Whole trip</button>` + plan.days.map(d => `<button data-layer="${d.i}"><i style="background:${DAY_COLORS[d.i % DAY_COLORS.length]}"></i>Day ${d.i + 1}</button>`).join("") + `<span class="small muted">Lines show the order, not the road.</span>`;
   $$("#map-legend [data-layer]").forEach(b => b.addEventListener("click", () => {
-    const on = b.getAttribute("aria-pressed") === "true";
-    b.setAttribute("aria-pressed", String(!on));
-    const g = layers[+b.dataset.layer];
-    on ? map.removeLayer(g) : g.addTo(map);
+    const day = b.dataset.layer === "all" ? null : +b.dataset.layer;
+    follow = day !== null;   // "Whole trip" stays put while you read; a day follows the itinerary again
+    showDay(plan, day);
+    if (day !== null && wide.matches && tab === "itinerary") $(`#day-${day}`)?.scrollIntoView({ behavior: still() ? "auto" : "smooth", block: "start" });
   }));
-  setTimeout(() => map.invalidateSize(), 60);
+  map.on("dragstart", () => { follow = false; });   // someone exploring the map keeps their view
+  setTimeout(() => { if (map) { map.invalidateSize(); showDay(plan, focusDay); } }, 80);
   $$(".map-mode [data-mode]").forEach(b => b.addEventListener("click", () => setMapMode(b.dataset.mode, plan, state)));
   if (mapMode === "3d") setMapMode("3d", plan, state);
 }
@@ -368,6 +427,11 @@ function rebuild(state, plan, message, { reopen = true, quiet = false } = {}) {
 
 function bindStopTools(state, plan) {
   const { data } = state;
+  $$("[data-goto]").forEach(b => {
+    b.addEventListener("click", () => gotoStop(b.dataset.goto));
+    b.addEventListener("pointerenter", () => litStop(b.dataset.goto, true)); b.addEventListener("pointerleave", () => litStop(b.dataset.goto, false));
+  });
+  $$("[data-stop]").forEach(li => { li.addEventListener("pointerenter", () => litStop(li.dataset.stop, true)); li.addEventListener("pointerleave", () => litStop(li.dataset.stop, false)); });
   $$("[data-remove]").forEach(b => b.addEventListener("click", () => {
     const e = editsFor(state, plan); e.exclude.push(b.dataset.remove); delete e.pins[b.dataset.remove];
     rebuild(state, plan, `Removed ${shortName(data.poisById.get(b.dataset.remove).name)}; the rest of the plan is unchanged.`);
