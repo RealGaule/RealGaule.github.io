@@ -179,12 +179,12 @@ export function suggestMust(req, data, n = 8) {
 }
 
 // ------------------------------------------------------------------ words
-const fmt = (iso, o) => new Date(iso + "T12:00:00").toLocaleDateString("en-GB", o);
+const fmt = (iso, o) => new Date(iso + "T12:00:00").toLocaleDateString("en-US", o);
 export function dateRange(req) {
   const end = new Date(new Date(req.start + "T12:00:00").getTime() + (req.days - 1) * 86400000).toISOString().slice(0, 10);
   const sameMonth = req.start.slice(0, 7) === end.slice(0, 7);
-  const a = fmt(req.start, sameMonth ? { day: "numeric" } : { day: "numeric", month: "short" });
-  return req.days === 1 ? fmt(req.start, { day: "numeric", month: "short", year: "numeric" }) : `${a} – ${fmt(end, { day: "numeric", month: "short", year: "numeric" })}`;
+  const md = { day: "numeric", month: "short" }, year = end.slice(0, 4);
+  return req.days === 1 ? fmt(req.start, { day: "numeric", month: "short", year: "numeric" }) : `${fmt(req.start, md)} – ${sameMonth ? +end.slice(8) : fmt(end, md)}, ${year}`;
 }
 const plural = (n, w, ws = w + "s") => `${n} ${n === 1 ? w : ws}`;
 export function partyText(req) {

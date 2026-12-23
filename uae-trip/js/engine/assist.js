@@ -367,7 +367,7 @@ function fitFacts(facts, n) {
 
 // ------------------------------------------------------------------ trip context
 const addDays = (iso, n) => new Date(new Date(iso + "T12:00:00").getTime() + n * 86400000).toISOString().slice(0, 10);
-const fmt = d => { const x = new Date(d + "T12:00:00"); return `${WEEKDAY[x.getDay()]} ${x.getDate()} ${MON[x.getMonth()]} ${x.getFullYear()}`; };
+const fmt = d => { const x = new Date(d + "T12:00:00"); return `${WEEKDAY[x.getDay()]}, ${MON[x.getMonth()]} ${x.getDate()}, ${x.getFullYear()}`; };
 export function tripContext(req, data, { plan = null, plans = null, where = "" } = {}) {
   const tok = W.reviewTokens(req, data);
   const lvl = l => DIMENSIONS.filter(d => req.prefs?.[d.id] === l).map(d => d.label);

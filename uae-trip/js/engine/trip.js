@@ -2,7 +2,7 @@
 const short = n => n.split(/\s[—–-]\s|\s\(/)[0].trim();
 const addDay = (s, n) => new Date(Date.parse(s + "T12:00:00Z") + n * 864e5).toISOString().slice(0, 10);
 const clock = m => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-const nice = s => new Date(s + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+const nice = s => new Date(s + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 
 // today's day of the plan by the clock in the UAE, or null
 export function todayIn(plan, now = Date.now()) {

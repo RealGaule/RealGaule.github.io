@@ -9,7 +9,7 @@ const MAX_HINTS = 4;            // after the basics and what they love
 const MONTH = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const iso = d => d.toISOString().slice(0, 10);
 const addDays = (s, n) => iso(new Date(Date.parse(s + "T12:00:00Z") + n * 864e5));
-const nice = s => { const d = new Date(s + "T12:00:00Z"); return `${d.getUTCDate()} ${MONTH[d.getUTCMonth()].slice(0, 3)}`; };
+const nice = s => { const d = new Date(s + "T12:00:00Z"); return `${MONTH[d.getUTCMonth()].slice(0, 3)} ${d.getUTCDate()}`; };
 
 // what a reading of the traveler's words settled (kinds from wizard.js k2Changes)
 export function noteSaid(it, changes) {
@@ -34,7 +34,7 @@ export function mergeParty(old, now) {
 export function recap(changes, req) {
   const has = k => changes.some(c => c.kind === k), txt = k => changes.filter(c => c.kind === k).map(c => c.text), out = [];
   if (has("days") || has("where")) out.push([has("days") ? `a ${req.days}-day trip` : "", has("where") ? `staying in ${W.whereText(req)}` : ""].filter(Boolean).join(" "));
-  if (has("start")) out.push(`starting ${/approx/.test(txt("start")[0]) ? "around " : ""}${nice(req.start)} ${req.start.slice(0, 4)}`);
+  if (has("start")) out.push(`starting ${/approx/.test(txt("start")[0]) ? "around " : ""}${nice(req.start)}, ${req.start.slice(0, 4)}`);
   if (has("party")) { const p = req.party, w = (n, a, b) => (n ? `${n} ${n > 1 ? b : a}` : ""); out.push([w(p.adults, "adult", "adults"), w(p.children, "child", "children"), w(p.seniors, "older traveler", "older travelers")].filter(Boolean).join(" and ") + (p.wheelchair ? ", with step-free access" : "")); }
   const t = v => changes.filter(c => c.kind === "pref" && W.LOVE_LABEL[c.k] && v.includes(c.v)).map(c => W.LOVE_LABEL[c.k].toLowerCase());
   if (t(["important", "must"]).length) out.push(`you love ${W.listText(t(["important", "must"]))}`);

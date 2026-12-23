@@ -156,7 +156,7 @@ function k2Changes(r) {
   const today = iso(new Date());
   for (const [k, v] of Object.entries(r.prefs || {})) changes.push({ kind: "pref", k, v, text: `${lab(k)}: ${v === "important" ? "love it" : v === "must" ? "can't miss" : v}` });
   if (r.days) changes.push({ kind: "days", v: Math.max(1, Math.min(14, r.days)), text: `${r.days} days` });
-  if (r.start && /^\d{4}-\d{2}-\d{2}$/.test(r.start) && r.start >= today) changes.push({ kind: "start", v: r.start, text: `from ${new Date(r.start + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}${r.start_approx ? " (approx.)" : ""}` });
+  if (r.start && /^\d{4}-\d{2}-\d{2}$/.test(r.start) && r.start >= today) changes.push({ kind: "start", v: r.start, text: `from ${new Date(r.start + "T12:00:00").toLocaleDateString("en-US", { day: "numeric", month: "short", year: "numeric" })}${r.start_approx ? " (approx.)" : ""}` });
   const apts = (S.data.transport?.airports || []).map(a => a.code);
   if (r.airport_in && apts.includes(r.airport_in)) changes.push({ kind: "arr", v: r.airport_in, text: `landing at ${r.airport_in}` });
   if (r.airport_out && apts.includes(r.airport_out)) changes.push({ kind: "dep", v: r.airport_out, text: `leaving from ${r.airport_out}` });
@@ -239,7 +239,7 @@ function syncWhen() {
   const rg = $("#wz-days-range"); rg.value = r.days; rg.style.setProperty("--v", (r.days - 1) / 13);
   $("#wz-start").value = r.start;
   const end = new Date(new Date(r.start + "T12:00:00").getTime() + (r.days - 1) * 86400000);
-  const f = d => d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+  const f = d => d.toLocaleDateString("en-US", { weekday: "short", day: "numeric", month: "short" });
   $("#wz-range").innerHTML = r.days === 1 ? `<b>${f(new Date(r.start + "T12:00:00"))}</b> · a day trip`
     : `<b>${f(new Date(r.start + "T12:00:00"))}</b><span class="arrow">${SVG.plane}</span><b>${f(end)}</b> · ${r.days - 1} night${r.days > 2 ? "s" : ""}`;
   // climate for the first month of the trip
@@ -252,7 +252,7 @@ function syncWhen() {
       : hi >= 33 ? { t: "Hot", k: "warm", n: "Outdoors early and late; museums, malls and the sea at midday." }
       : hi >= 29 ? { t: "Warm and sunny", k: "warm", n: "Beach weather; the desert is best late in the day." }
       : { t: "Perfect weather", k: "good", n: "The best season to be outdoors." };
-    const month = new Date(r.start + "T12:00:00").toLocaleDateString("en-GB", { month: "long" });
+    const month = new Date(r.start + "T12:00:00").toLocaleDateString("en-US", { month: "long" });
     $("#wz-climate").innerHTML = `
       <div class="wz-clim-head"><span class="ic"><i data-lucide="thermometer-sun"></i></span><b>${month} in the UAE</b><span class="wz-pill ${v.k}">${v.t}</span></div>
       <div class="wz-clim-stats"><div><b>${Math.round(hi)}°</b><span>by day</span></div><div><b>${Math.round(c.avg_low_c)}°</b><span>at night</span></div>

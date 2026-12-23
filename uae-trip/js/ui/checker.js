@@ -18,13 +18,13 @@ Day 2 — Tuesday 13 July 2027
 10:00–13:00 Hatta Wadi Hub: zipline and mountain biking
 13:30–15:00 Hatta Dam kayaking
 18:00–21:00 Evening desert safari` },
-  { label: "Ras Al Khaimah at New Year", text: `Sunday 27 December 2026
+  { label: "Ras Al Khaimah at New Year", text: `Sunday, December 27, 2026
 10:00–12:00 Jebel Jais Viewing Deck Park
 12:30–15:00 Jebel Jais zipline (Jais Flight)
-Monday 28 December 2026
+Monday, December 28, 2026
 10:00–12:00 Al Jazirah Al Hamra Heritage Village
 13:00–14:00 Dhayah Fort
-Tuesday 29 December 2026
+Tuesday, December 29, 2026
 10:00–12:00 Museum of the Future
 13:00–14:30 Burj Al Arab inside tour` },
 ];
