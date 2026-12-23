@@ -433,6 +433,52 @@ export function ground(reply, source) {
   return { text: lines.join("\n").replace(/\n{3,}/g, "\n\n").trim(), dropped };
 }
 
+// Numbers are checked above. Two more things K2 has got wrong are checked here against the record of the place named:
+// which emirate it is in (repaired in brackets, otherwise the sentence goes) and "free" (removed when the record does not say so).
+const EMI = { dubai: [/\bdubai\b|迪拜|دبي/gi, "Dubai", "迪拜", "دبي", 25.2, 55.27], "abu-dhabi": [/\babu dhabi\b|阿布扎比|阿布达比|أبو ?ظبي|أبوظبي/gi, "Abu Dhabi", "阿布扎比", "أبوظبي", 24.45, 54.38],
+  sharjah: [/\bsharjah\b|沙迦|الشارقة/gi, "Sharjah", "沙迦", "الشارقة", 25.35, 55.39], ajman: [/\bajman\b|阿治曼|عجمان/gi, "Ajman", "阿治曼", "عجمان", 25.41, 55.44],
+  "umm-al-quwain": [/\bumm al[- ]quwain\b|乌姆盖万|أم القيوين/gi, "Umm Al Quwain", "乌姆盖万", "أم القيوين", 25.55, 55.55], "ras-al-khaimah": [/\bras al[- ]khaimah\b|哈伊马角|رأس الخيمة/gi, "Ras Al Khaimah", "哈伊马角", "رأس الخيمة", 25.79, 55.94],
+  fujairah: [/\bfujairah\b|富查伊拉|الفجيرة/gi, "Fujairah", "富查伊拉", "الفجيرة", 25.13, 56.33] };
+const FREE = /\bfree\b(?! (time|day|to )|-)|免费|مجان[يا]/i;
+const kmTo = (p, e) => Math.hypot((p.lat - e[4]) * 111, (p.lon - e[5]) * 100);
+function namesPlace(p, s) {          // K2 shortens names: the first two words are enough when they are distinctive
+  const n = shortName(p.name).toLowerCase(), w = n.split(" ").slice(0, 3).join(" ");
+  return [n, ...(w.length >= 9 ? [w] : []), ...(p.aliases || []).map(x => x.toLowerCase())].filter(x => x.length >= 5).find(x => s.toLowerCase().includes(x)) || null;
+}
+export function checkPlaces(text, places) {
+  const dropped = [];
+  const lines = String(text || "").split("\n").map(line => {
+    const bullet = (line.match(/^\s*([-*•]|\d+\.)\s+/) || [""])[0];
+    const kept = line.slice(bullet.length).split(/(?<=[.!?؟])\s+(?=[\p{Lu}\p{Lo}"(])|(?<=[。！？])/u).map(s => {
+      const hit = places.map(p => [p, namesPlace(p, s)]).filter(x => x[1]);
+      if (hit.length !== 1) return s;                     // two places in one sentence: which one is meant is not clear, leave it
+      const [p, name] = hit[0], own = EMI[p.emirate];
+      if (!own) return s;
+      const wrong = Object.entries(EMI).filter(([k, e]) => k !== p.emirate && kmTo(p, e) > 45).map(x => x[1]);
+      const i = s.toLowerCase().indexOf(name) + name.length;
+      let rest = s.slice(i), lost = false;
+      // "Name (near Dubai)" or "Name（迪拜附近）": the record's emirate goes in the brackets
+      rest = rest.replace(/^([^()（）.。,，:：]{0,24})([(（])([^()（）]{2,40})([)）])/, (m, a, o, x, c) => wrong.some(e => x.search(e[0]) >= 0)
+        ? `${a}${o}${/\p{Script=Han}/u.test(x) ? own[2] : /\p{Script=Arabic}/u.test(x) ? own[3] : own[1]}${c}` : m);
+      if (wrong.some(e => new RegExp(`(\\b(in|near|outside|just outside) |位于|في |قرب )(${e[0].source})|(${e[0].source})(附近|市内|郊外)`, "i").test(rest))) lost = true;
+      const rec = [p.price_aed?.note, p.hours_note, ...(p.tips || []), p.description].join(" ");
+      if (FREE.test(rest) && p.price_aed?.min !== 0 && !FREE.test(rec)) {
+        const t = rest.replace(/免费的?(?=\p{Script=Han})/gu, "").replace(/\bfree (?=(boat|ferry|shuttle|transfer|bus|tour|parking|guided)\b)/gi, "");
+        if (FREE.test(t)) lost = true; else { rest = t; dropped.push("free"); }
+      }
+      if (lost) { dropped.push(s.trim()); return ""; }
+      return s.slice(0, i) + rest;
+    }).filter(Boolean).join(" ").replace(/(?<=[。！？]) /g, "");
+    return kept || !line.trim() ? bullet + kept : null;
+  }).filter(x => x !== null);
+  return { text: lines.join("\n").trim(), dropped };
+}
+// what the record says about a place, in one short line under its name
+export function factLine(p, L = LOCAL.en) {
+  const a = p.price_aed, zh = L === LOCAL.zh;
+  return [EMI[p.emirate]?.[zh ? 2 : 1] || "", hoursLine(p, L), a ? (a.max ? `AED ${a.min === a.max ? a.min : `${a.min}–${a.max}`}` : L.free) : ""].filter(Boolean).join(" · ");
+}
+
 // catalogue places a reply names, in order of appearance
 export function placesNamed(text, data, max = 6) {
   const t = String(text || "").toLowerCase();

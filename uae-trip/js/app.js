@@ -5,7 +5,7 @@ import { prepareData, plan as runPlanner } from "./engine/plan.js";
 import { k2Online } from "./k2.js";
 import { setupWizard, ask as askWizard, review as reviewWizard, tripLine } from "./ui/wizard.js";
 import * as WM from "./engine/wizard-map.js";
-import { openDetail } from "./ui/detail.js";
+import { openDetail, mine, restoreMine } from "./ui/detail.js";
 import { go, view, setupStage, setGuard, fromHash as viewFromHash, reduced } from "./ui/stage.js";
 import { setupScene, travel, clockUAE } from "./ui/scene.js";
 import { setupExplore } from "./ui/explore.js";
@@ -20,6 +20,8 @@ const today = new Date();
 const iso = d => d.toISOString().slice(0, 10);
 const defaultStart = () => iso(new Date(today.getTime() + 30 * 86400000));
 
+// a trip that has started keeps its dates until its last day is over (UAE time)
+const tripOver = r => iso(new Date(Date.parse(r.start + "T12:00:00Z") + (r.days - 1) * 86400000)) < iso(new Date(Date.now() + 4 * 3600000));
 const freshReq = () => ({
   start: defaultStart(), days: 5, pace: "balanced",
   arrive: { airport: "DXB", time: "morning" }, depart: { airport: "DXB", time: "evening" },
@@ -32,7 +34,7 @@ export const state = {
   req: store.get("req", null) || freshReq(),
   result: null,
 };
-if (state.req.start < iso(today)) state.req.start = defaultStart();
+if (tripOver(state.req)) state.req.start = defaultStart();
 const save = () => store.set("req", state.req);
 
 // ------------------------------------------------------------------ boot
@@ -68,6 +70,7 @@ async function boot() {
   });
   $("#make-plans").addEventListener("click", () => buildPlans());
   window.addEventListener("rihla-share", share);
+  window.addEventListener("rihla-build", () => { save(); buildPlans(); });
   window.addEventListener("rihla-adjust", () => go("ask", { run: () => reviewWizard() }));
   window.addEventListener("rihla-view", e => onView(e.detail));
   $("#home-resume").addEventListener("click", () => buildPlans({ keepEdits: true }));
@@ -81,7 +84,7 @@ async function boot() {
   countVisit();
   k2Online().then(ok => { state.k2 = ok; document.documentElement.classList.toggle("k2-on", ok); document.documentElement.classList.toggle("k2-off", !ok); });
   window.addEventListener("rihla-req", () => { renderPicked("must", "mustSee"); });
-  if (state.pendingAutoPlan) { state.pendingAutoPlan = false; buildPlans(); }
+  if (state.pendingAutoPlan) { state.pendingAutoPlan = false; buildPlans({ keepEdits: true }); }
   else if (v0 === "plan" && state.req.wz?.done?.length) buildPlans({ keepEdits: true, quick: true });
   else go(["explore", "about"].includes(v0) || (v0 === "talk" && hasLog()) ? v0 : "home", { sub: sub0, push: false, effect: "fade" });
 }
@@ -236,13 +239,15 @@ export async function buildPlans({ keepEdits = false, quick = false } = {}) {
   }
   save();
   const { plans, rejected, candidates } = state.result;
+  let first = null;
+  if (keepEdits) { try { first = restoreMine(state, state.sharedMine || store.get("mine", null)); } catch (e) { console.warn("saved plan:", e.message); } state.sharedMine = null; }
   if (!plans.length) {
     go("ask", { run: () => reviewWizard(`<b>No plan meets every Must.</b> ${rejected.slice(0, 2).map(x => esc(x.why)).filter((x, i, a) => a.indexOf(x) === i).join("; ")}. Turn one Must into Important under “Fine-tune”, or add a day.`) });
     return;
   }
   $("#work-s").textContent = `Compared ${candidates} routes, timing every stop`;
   const wait = quick || reduced() ? 0 : Math.max(0, 1700 - (performance.now() - t0));
-  setTimeout(() => { if (view() === "work") openDetail(state, plans[0]); }, wait);
+  setTimeout(() => { if (view() === "work") openDetail(state, first || plans[0]); }, wait);
 }
 
 function rerenderMoney() {
@@ -253,8 +258,8 @@ function rerenderMoney() {
 // ------------------------------------------------------------------ share
 function share() {
   const r = state.req;
-  const url = `${location.origin}${location.pathname}#s=${enc(r)}`;
-  (navigator.clipboard?.writeText(url) || Promise.reject()).then(() => toast("Link copied. Anyone who opens it gets the same plans."), () => prompt("Copy this link:", url));
+  const url = `${location.origin}${location.pathname}#s=${enc(state.openPlan ? { ...r, _mine: mine(state, state.openPlan) } : r)}`;
+  (navigator.clipboard?.writeText(url) || Promise.reject()).then(() => toast("Link copied. Anyone who opens it sees this plan."), () => prompt("Copy this link:", url));
 }
 
 function fromHash() {
@@ -263,8 +268,9 @@ function fromHash() {
   try {
     const r = dec(m[1]);
     if (r && r.days && r.start) {
+      state.sharedMine = r._mine || { key: null }; delete r._mine;       // a link without a plan must not pick up this browser's own
       state.req = { ...state.req, ...r, party: { ...state.req.party, ...r.party }, budget: { ...state.req.budget, ...r.budget } };
-      if (state.req.start < iso(today)) state.req.start = defaultStart();
+      if (tripOver(state.req)) state.req.start = defaultStart();
       state.pendingAutoPlan = true;
     }
   } catch { toast("That share link could not be read."); }

@@ -336,7 +336,8 @@ async function doAsk(text, en = text) {
   try {
     if (quota.limited) { const e = new Error("daily limit"); e.limited = true; throw e; }
     const r = await askK2(text, history(), trip, facts, ctx.where);
-    const g = A.ground(r.reply, JSON.stringify(facts) + JSON.stringify(trip));
+    const g = A.ground(r.reply, JSON.stringify(facts) + JSON.stringify(trip)), c = A.checkPlaces(g.text, (facts.places || []).map(f => S.data.poisById.get(f.id)).filter(Boolean));
+    g.text = c.text; g.dropped.push(...c.dropped);
     const ids = [...new Set([...(r.places || []).filter(id => factIds.has(id)), ...A.placesNamed(g.text, S.data)])].slice(0, 5);
     push({ who: "ai", text: g.text || "I couldn't put together a checked answer to that. Try asking about a specific place, month or way of getting around.",
       places: ids, note: g.dropped.length ? "I left out a detail I couldn't match to Rihla's checked data." : "",
@@ -429,9 +430,9 @@ function cardHTML(c, i) {
     <div class="ast-diff">${c.items.map(x => `<span>${esc(x)}</span>`).join("")}</div>${status}${act}</div>`;
 }
 
-function placeChip(id) {
+function placeChip(id, L) {
   const p = S.data.poisById.get(id);
-  return p ? `<button type="button" class="ast-place" data-pid="${id}"><i data-lucide="${CAT_ICON[p.category] || "map-pin"}"></i>${esc(A.shortName(p.name))}</button>` : "";
+  return p ? `<button type="button" class="ast-place" data-pid="${id}"><i data-lucide="${CAT_ICON[p.category] || "map-pin"}"></i><span><b>${esc(A.shortName(p.name))}</b><small>${esc(A.factLine(p, L))}</small></span></button>` : "";
 }
 function renderLog() {
   const lg = $("#ast-log");
@@ -451,7 +452,7 @@ function renderLog() {
       return;
     }
     html.push(`<div class="ast-msg ai${m.offline ? " offline" : ""}" data-i="${i}">${richText(m.text)}
-      ${m.places?.length ? `<div class="ast-places">${m.places.map(placeChip).join("")}</div>${view() === "talk" && !m.offline ? `<button type="button" class="ast-around" data-around="${i}"><i data-lucide="${S.intake?.on ? "plus" : "map"}"></i> ${S.intake?.on ? "Add" : "Plan a trip with"} ${m.places.length > 1 ? "these" : "this"}${S.intake?.on ? " to my trip" : ""}</button>` : ""}` : ""}
+      ${m.places?.length ? `<div class="ast-places">${m.places.map(id => placeChip(id, A.localWords(log[i - 1]?.text || ""))).join("")}</div>${view() === "talk" && !m.offline ? `<button type="button" class="ast-around" data-around="${i}"><i data-lucide="${S.intake?.on ? "plus" : "map"}"></i> ${S.intake?.on ? "Add" : "Plan a trip with"} ${m.places.length > 1 ? "these" : "this"}${S.intake?.on ? " to my trip" : ""}</button>` : ""}` : ""}
       ${m.q ? questionHTML(m.q, i === log.length - 1 && !busy) : ""}
       ${m.card ? cardHTML(m.card, i) : ""}
       ${m.suggest && i === log.length - 1 ? `<div class="act"><button type="button" class="btn btn-ghost btn-sm" data-suggest="${i}"><i data-lucide="${MODES[m.suggest].icon}"></i>${m.suggest === "fill" ? "Fill in my trip from this" : "Change the plan with this"}</button></div>` : ""}

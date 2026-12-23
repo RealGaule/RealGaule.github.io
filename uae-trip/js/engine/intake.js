@@ -2,9 +2,10 @@
 // which one question is worth asking: the basics they left out, then what they may not have thought of (Ramadan, heat,
 // too many cities, tired legs, how to reach the mountains). Only questions whose answer changes the plan. Pure functions, no DOM.
 import * as W from "./wizard-map.js";
+import { firstVisit } from "./plan.js";
 
 export const newIntake = () => ({ on: true, said: [], asked: [], told: [], like: "" });
-const MAX_HINTS = 3;            // after the basics and what they love
+const MAX_HINTS = 4;            // after the basics and what they love
 const MONTH = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const iso = d => d.toISOString().slice(0, 10);
 const addDays = (s, n) => iso(new Date(Date.parse(s + "T12:00:00Z") + n * 864e5));
@@ -42,7 +43,7 @@ export function recap(changes, req) {
   if (changes.some(c => c.k === "alcohol" && c.v === "avoid")) out.push("no alcohol");
   if (changes.some(c => c.k === "low_transit" && c.v !== "avoid")) out.push("no long drives");
   if (changes.some(c => c.k === "avoid_crowds")) out.push("away from the crowds");
-  for (const k of ["car", "tier", "times", "veg", "must", "skip", "arr", "dep"]) out.push(...txt(k));
+  for (const k of ["been", "car", "tier", "times", "veg", "must", "skip", "arr", "dep"]) out.push(...txt(k));
   return out.filter(Boolean);
 }
 
@@ -66,6 +67,9 @@ const HINTS = [
   { id: "spread", when: r => (r.where || []).length > 1 && r.days < 2 * r.where.length,
     ask: r => ({ text: `${W.whereText(r)} in ${r.days} days means a lot of packing and driving. Which should be the base?`,
       options: [...r.where.map(c => ({ label: cityName(c), v: c })), { label: "Keep them all", v: "all" }] }) },
+  { id: "been", when: (r, d, it) => !it.said.includes("been") && firstVisit(r),
+    ask: () => ({ text: "Is this your first time in the UAE? If so, I'll make sure you see the classics.",
+      options: [{ label: "Yes, first time", v: "no" }, { label: "I've been before", v: "yes" }] }) },
   { id: "legs", when: (r, d, it) => r.party.seniors > 0 && !r.party.wheelchair && !it.said.includes("pace"),
     ask: () => ({ text: "Would anyone in your group be happier with short walks, or need step-free access?",
       options: [{ label: "Short walks, slow pace", v: "short" }, { label: "Step-free access", v: "step" }, { label: "No, we walk a lot", v: "no" }] }) },
@@ -128,6 +132,7 @@ export function applyOption(req, data, it, id, v) {
   if (id === "legs" && v === "short") { req.pace = "relaxed"; W.setLevel(req, "relaxed", "important"); said("pace"); }
   if (id === "legs" && v === "step") req.party.wheelchair = true;
   if (id === "kids" && v !== "ok") { req.pace = v === "easy" ? "relaxed" : "packed"; if (v === "easy") W.setLevel(req, "relaxed", "important"); said("pace"); }
+  if (id === "been") { req.been = v === "yes"; said("been"); }
   if (id === "car") { req.car = v === "yes"; said("car"); }
   if (id === "budget") { req.budget.tier = v; said("budget"); steps.push("budget"); }
   if (id === "times") { if (v !== "none") { const [a, b] = v.split("-"); req.arrive.time = a; req.depart.time = b; } said("times"); }
@@ -139,6 +144,7 @@ export function applyOption(req, data, it, id, v) {
 // one line for the top of the plan: what it was built on
 export function basis(req, data, it) {
   const t = W.reviewTokens(req, data), out = [`${t.days}${W.whereText(req) ? ` in ${W.whereText(req)}` : ""}`, t.party, ...[...t.musts, ...t.loves].slice(0, 4)];
+  if (it.said.includes("been")) out.push(req.been ? "been before" : "first visit");
   if (it.said.includes("budget")) out.push(`${t.tier.toLowerCase()} hotels`);
   if (it.said.includes("car")) out.push(req.car ? "rental car" : "no car");
   if (req.party.wheelchair) out.push("step-free");

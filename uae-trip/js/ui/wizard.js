@@ -160,6 +160,7 @@ function k2Changes(r) {
   const apts = (S.data.transport?.airports || []).map(a => a.code);
   if (r.airport_in && apts.includes(r.airport_in)) changes.push({ kind: "arr", v: r.airport_in, text: `landing at ${r.airport_in}` });
   if (r.airport_out && apts.includes(r.airport_out)) changes.push({ kind: "dep", v: r.airport_out, text: `leaving from ${r.airport_out}` });
+  if (typeof r.been_before === "boolean") changes.push({ kind: "been", v: r.been_before, text: r.been_before ? "been to the UAE before" : "first time in the UAE" });
   if (r.arrive_time || r.depart_time) changes.push({ kind: "times", v: [r.arrive_time, r.depart_time], text: [r.arrive_time ? `land in the ${r.arrive_time}` : "", r.depart_time ? `leave in the ${r.depart_time}` : ""].filter(Boolean).join(", ") });
   if (["relaxed", "balanced", "packed"].includes(r.pace)) changes.push({ kind: "pace", v: r.pace, text: `${r.pace} pace` });
   if (r.party) changes.push({ kind: "party", v: r.party, text: [r.party.adults ? `${r.party.adults} adults` : "", r.party.children ? `${r.party.children} children` : "", r.party.seniors ? `${r.party.seniors} seniors` : "", r.party.wheelchair ? "wheelchair" : ""].filter(Boolean).join(", ") || "travelers" });
@@ -181,6 +182,7 @@ function applyK2(changes) {
     if (c.kind === "start") q.start = c.v;
     if (c.kind === "arr") { q.arrive.airport = c.v; if (!changes.some(x => x.kind === "dep")) q.depart.airport = c.v; }
     if (c.kind === "dep") q.depart.airport = c.v;
+    if (c.kind === "been") q.been = c.v;
     if (c.kind === "times") { if (c.v[0]) q.arrive.time = c.v[0]; if (c.v[1]) q.depart.time = c.v[1]; }
     if (c.kind === "pace") q.pace = c.v;
     if (c.kind === "party") { for (const k of ["adults", "children", "seniors"]) if (Number.isInteger(c.v[k])) q.party[k] = Math.max(0, Math.min(9, c.v[k])); if (c.v.wheelchair) q.party.wheelchair = true; }

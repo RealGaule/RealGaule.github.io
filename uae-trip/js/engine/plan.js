@@ -49,9 +49,20 @@ export function makeContext(data, req) {
 // ------------------------------------------------------------------ utility of a place
 function prefsOf(req) { return { ...defaultPrefs(), ...(req.prefs || {}) }; }
 
+// Most travelers come once. Unless they say they have been before, or ask for quiet or lesser-known places, a plan starts
+// from what a first visit is usually for. This short list is an editorial choice; the weights below only use its members.
+export const CLASSICS = ["dxb-burj-khalifa", "dxb-dubai-fountain", "auh-sheikh-zayed-grand-mosque", "auh-louvre-abu-dhabi", "dxb-evening-desert-safari", "dxb-al-fahidi", "dxb-abra-creek-crossing"];
+const FIRST_TWO = ["dxb-burj-khalifa", "auh-sheikh-zayed-grand-mosque"];
+const OUTDOOR = ["mountain", "nature", "adventure", "coverage"];
+export function firstVisit(req) {
+  const p = req.prefs || {}, up = k => p[k] === "important" || p[k] === "must";
+  return !req.been && !up("offbeat") && !up("avoid_crowds") && p.landmark !== "avoid";
+}
+
 export function placeUtility(p, req, variant) {
   const pr = prefsOf(req);
   let u = 0.55 * variant.sig * p.signature / 3;
+  if (firstVisit(req) && CLASSICS.includes(p.id)) u += (OUTDOOR.some(k => pr[k] === "important" || pr[k] === "must") ? 0.25 : 0.7) * variant.sig;
   for (const k of INTERESTS) u += PICK_W[pr[k]] * (p.tags[k] || 0) / 3;
   u += PICK_W[pr.luxury] * 0.6 * (p.tags.luxury || 0) / 3;
   u += (PICK_W[pr.offbeat] * 0.7 + variant.off) * p.offbeat / 3;
@@ -108,6 +119,9 @@ function hoursRaw(p, day) {
     return { iv: h, assumed };
   }
   if (h === "24h") return { iv: [[0, 1680]], assumed };
+  // best at night, with separate daytime and evening sessions (the Dubai Fountain): plan the evening one
+  const bt = p.best_time || [], eve = h.filter(([, b]) => toMin(b) > 18 * 60);
+  if (eve.length && eve.length < h.length && bt.includes("night") && !bt.includes("afternoon") && !bt.includes("morning")) h = eve;
   return { iv: h.map(([a, b]) => [toMin(a), toMin(b)]), assumed };
 }
 
@@ -250,7 +264,7 @@ function dayOptions(req, day, kind, pr, ctx) {
 const partySize = req => Math.max(1, (req.party?.adults || 0) + (req.party?.children || 0) + (req.party?.seniors || 0));
 
 // Build one day around the best reachable anchor.
-function planDay(ctx, req, geo, pool, used, base, day, kind, util, catCount, forced, lowTransitW, seg) {
+function planDay(ctx, req, geo, pool, used, base, day, kind, util, catCount, forced, lowTransitW, seg, later = []) {
   const pr = prefsOf(req);
   const opt = dayOptions(req, day, kind, pr, ctx);
   if (opt.end - opt.start < 120 || opt.maxActive < 60) return { items: [], visits: [], opt, empty: true };
@@ -259,7 +273,9 @@ function planDay(ctx, req, geo, pool, used, base, day, kind, util, catCount, for
   const maxOneWay = kind.arrival || kind.departure ? 40 : kind.move ? 55 : seg.farLeft > 0 ? (opt.pace === "relaxed" ? 95 : 130) : FAR;
   const lam = { must: 1.4, important: 1.0, neutral: 0.6, avoid: 0.3 }[lowTransitW];
   const avail = pool.filter(p => !used.has(p.id) && p.months_open.includes(day.month) && geo.drive(base, p.id).min <= maxOneWay &&
-    (req.pins?.[p.id] === undefined || req.pins[p.id] === day.i));
+    (req.pins?.[p.id] === undefined || req.pins[p.id] === day.i) &&
+    // no long trip today to a place the traveler will be sleeping near in a few days
+    !(geo.drive(base, p.id).min > 50 && later.some(z => geo.drive("stay:" + z, p.id).min <= 40)));
   const dimRet = p => Math.pow(0.72, catCount.get(p.category) || 0);
   const boost = SEG_BOOST[seg.city] || {};
   const themed = p => geo.drive(base, p.id).min <= 60 ? Object.entries(boost).reduce((a, [k, w]) => a + w * (p.tags[k] || 0) / 3, 0) : 0;
@@ -417,11 +433,16 @@ function buildPlan(data, req, ctx, geo, tmpl, variant, pool) {
     }
     if (best) extra.push(best.id);
   }
+  // a first visit: try to fit the Burj Khalifa and the Grand Mosque, when a night is spent close enough
+  const wishes = extra.length;
+  if (firstVisit(req) && variant.sig === 1) for (const id of FIRST_TWO)
+    if (!visited.some(p => p.id === id) && !extra.includes(id) && pool.some(p => p.id === id) && p0.segments.some(sg => geo.drive("stay:" + sg.zone, id).min <= 45)) extra.push(id);
   if (!extra.length) return p0;
-  const p1 = buildPlanOnce(data, req, ctx, geo, tmpl, variant, pool, extra);
-  if (!p1) return p0;
-  const rank = p => (p.scores.rejected ? -1000 : 0) + p.scores.overall;
-  return rank(p1) >= rank(p0) ? p1 : p0;
+  // the traveler's own wishes come before the icons: compare with only the wishes, and with both
+  const two = p => (extra.length > wishes ? 4 * FIRST_TWO.filter(id => p.days.some(d => (d.visits || []).includes(id))).length : 0);
+  const rank = p => (p.scores.rejected ? -1000 : 0) + p.scores.overall + two(p);
+  const tries = [wishes ? extra.slice(0, wishes) : null, extra.length > wishes ? extra : null].filter(Boolean).map(x => buildPlanOnce(data, req, ctx, geo, tmpl, variant, pool, x)).filter(Boolean);
+  return tries.reduce((a, b) => (rank(b) >= rank(a) ? b : a), p0);
 }
 
 function buildPlanOnce(data, req, ctx, geo, tmpl, variant, pool, extraForced = []) {
@@ -467,7 +488,7 @@ function buildPlanOnce(data, req, ctx, geo, tmpl, variant, pool, extraForced = [
       : kind.move ? { from: "stay:" + prevSeg.zone, to: base, ...geo.leg("stay:" + prevSeg.zone, base, legOpt) } : null;
     const depTransfer = kind.departure ? { from: base, to: dep, ...geo.leg(base, dep, legOpt) } : null;
     kind.transferMin = transfer?.min; kind.depMin = depTransfer?.min;
-    const res = planDay(ctx, req, geo, pool, used, base, day, kind, util, catCount, forced, pr.low_transit, seg);
+    const res = planDay(ctx, req, geo, pool, used, base, day, kind, util, catCount, forced, pr.low_transit, seg, [...new Set(dayBase.slice(day.i + 1, req.days).filter(s => s !== seg).map(s => s.zone))]);
     days.push({ ...day, zone: seg.zone, kind, ...res, transfer, depTransfer });
   }
   const missedForced = [...forced].filter(id => !used.has(id) && !extraForced.includes(id));
@@ -592,8 +613,8 @@ function jaccard(a, b) {
 }
 const visitsOf = p => p.days.flatMap(d => d.visits || []);
 
-export function selectDiverse(plans, k = 4) {
-  const ok = plans.filter(p => !p.scores.rejected).sort((a, b) => b.scores.overall - a.scores.overall);
+export function selectDiverse(plans, k = 4, bonus = () => 0) {
+  const ok = plans.filter(p => !p.scores.rejected).sort((a, b) => b.scores.overall + bonus(b) - a.scores.overall - bonus(a));
   const chosen = [];
   while (chosen.length < k && ok.length) {
     let best = null;
@@ -601,7 +622,7 @@ export function selectDiverse(plans, k = 4) {
       if (chosen.includes(p)) continue;
       const sim = chosen.length ? Math.max(...chosen.map(c => 0.65 * jaccard(visitsOf(p), visitsOf(c)) + 0.35 * jaccard(p.segments.map(s => s.zone), c.segments.map(s => s.zone)))) : 0;
       if (sim > 0.8) continue;
-      const mmr = p.scores.overall - 38 * sim;
+      const mmr = p.scores.overall + bonus(p) - 38 * sim;
       if (!best || mmr > best.mmr) best = { p, mmr };
     }
     if (!best) break;
@@ -649,7 +670,18 @@ export function plan(data, req, { k = 4 } = {}) {
     if (p.scores.rejected) all.push(p);
   }
   if (!all.length && req.where?.length) return plan(data, { ...req, where: null }, { k });
-  const plans = selectDiverse(all, k);
+  // up to 38 points: a first plan without the icons needs a strong reason; each hotel after the second costs 8 (a short first trip should not be spent packing)
+  // the first two (Burj Khalifa and the Grand Mosque) together are worth 10 more: most first visitors expect both
+  // someone who came for mountains, nature or adventure is not pulled to the two cities
+  const pull = OUTDOOR.some(k => pr[k] === "important" || pr[k] === "must") ? 0 : 1;
+  const classic = p => pull * (4 * visitsOf(p).filter(id => CLASSICS.includes(id)).length + (FIRST_TWO.every(id => visitsOf(p).includes(id)) ? 10 : 0) - 8 * Math.max(0, p.segments.length - 2));
+  let plans = selectDiverse(all, k, firstVisit(req) ? classic : undefined);
+  // no plan meets every Must: show the closest one and say what is short, rather than nothing
+  if (!plans.length && rejected.length) {
+    const musts = Object.keys(pr).filter(id => pr[id] === "must"), miss = p => musts.reduce((a, id) => a + Math.max(0, 55 - (p.scores.metrics[id] ?? 55)), 0);
+    plans = [...rejected].sort((a, b) => miss(a) - miss(b) || b.scores.overall - a.scores.overall).slice(0, 2);
+    plans.forEach(p => (p.short = p.scores.rejected));
+  }
   plans.forEach((p, i) => (p.rank = i + 1));
   return { plans, rejected: rejected.map(p => ({ key: p.key, name: p.name, why: p.scores.rejected })), context: ctx, candidates: all.length };
 }

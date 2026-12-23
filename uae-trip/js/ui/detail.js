@@ -1,7 +1,7 @@
 // Rihla — the answer to "plan my trip": one plan on one screen. Days are closed until the traveler opens one; the map shows what is open.
 // Everything else (a place, a ride, hotels, costs, other plans) opens in the sheet, on a tap.
 import { $, $$, esc, icons, money, moneyRange, toast, fmtDate, fmtMin, EMIRATE, CAT_ICON, MODE_ICON, MODE_LABEL, DAY_COLORS, store } from "../util.js";
-import { planOne, hhmm, placeUtility } from "../engine/plan.js";
+import { planOne, hhmm, placeUtility, firstVisit, CLASSICS } from "../engine/plan.js";
 import { DIMENSIONS } from "../engine/dims.js";
 import { whyText, planFacts, openOptions } from "./results.js";
 import { dayStrip } from "./timeline.js";
@@ -9,6 +9,7 @@ import { openPlace, openRide } from "./place.js";
 import { go, view, openSheet, closeSheet, reduced } from "./stage.js";
 import { travel } from "./scene.js";
 import { basis } from "../engine/intake.js";
+import { todo, dayRoute, todayIn, stayDates } from "../engine/trip.js";
 import { narrate, editPlan, guardText, k2Online } from "../k2.js";
 
 let map = null, layers = [], pins = new Map(), ctl3d = null;
@@ -25,17 +26,31 @@ export function closeDetail() {
 export function openDetail(state, plan, { keepTab = false, quiet = false } = {}) {
   if (!plan) return;
   state.openPlan = plan;
-  if (!keepTab) { openIx = null; mapMode = "2d"; }
+  if (!keepTab) { openIx = todayIn(plan)?.i ?? null; mapMode = "2d"; }      // during the trip: today, open
   if (openIx !== null && openIx >= plan.days.length) openIx = null;
   if (view() === "plan") { render(state, plan, !keepTab && !quiet); if (!keepTab) window.scrollTo({ top: 0, behavior: "instant" }); return; }
   go("plan", { run: () => render(state, plan, true) });
 }
 
+// the plan the traveler is on, with their changes: kept for a reload and put into share links
+export const mine = (state, plan) => ({ trip: `${state.req.start}/${state.req.days}`, key: plan.key, name: plan.name, edits: state.edits?.[plan.key] || null });
+export function restoreMine(state, m) {
+  if (!m?.key || m.trip !== `${state.req.start}/${state.req.days}`) return null;
+  if (m.edits) (state.edits ||= {})[m.key] = m.edits;
+  const { plans } = state.result, i = plans.findIndex(p => p.key === m.key);
+  if (i >= 0 && !m.edits) return plans[i];
+  const p = planOne(state.data, effectiveReq(state, m.key), m.key);
+  if (!p) return null;
+  if (i >= 0) { p.rank = plans[i].rank; plans[i] = p; } else plans.unshift(p);
+  return p;
+}
+
 function render(state, plan, fresh) {
   closeDetail();
+  store.set("mine", mine(state, plan));
   const { data, req } = state, el = $("#detail"), f = planFacts(plan, data);
   const edits = (state.edits ||= {})[plan.key], others = state.result.plans.length - 1;
-  const warn = plan.issues.filter(i => ["book", "hours", "verify", "heat", "ramadan"].includes(i.kind)).length;
+  const list = todo(plan, data, req), left = list.length - doneOf(plan).filter(k => list.some(t => t.k === k)).length;
   const a = plan.days[0].date, b = plan.days[plan.days.length - 1].date;
   travel(1, { instant: !fresh });
   el.classList.toggle("fresh", fresh);
@@ -46,6 +61,8 @@ function render(state, plan, fresh) {
       <h1 id="plan-title">${esc(plan.name)}</h1>
       <p id="plan-intro">${esc(whyText(plan, data, req.prefs))}</p>
       ${state.intake?.said?.length ? `<p class="pa-told"><span>Built on what you told me</span>${basis(req, data, state.intake).map(x => `<b>${esc(x)}</b>`).join("")}</p>` : ""}
+      ${firstVisit(req) && plan.days.some(d => (d.visits || []).some(id => CLASSICS.includes(id))) ? `<p class="pa-first no-print">Includes classics for a first visit. <button type="button" class="pa-link" id="been">Been before? Show me less obvious places</button></p>` : ""}
+      ${plan.short ? `<p class="pa-first"><i data-lucide="info"></i> The closest we could get. There is less than you asked for of: ${esc(plan.short.split("; ").map(x => x.split(":")[0].toLowerCase()).join(", "))}. A longer trip or a rental car may help.</p>` : ""}
       ${edits ? `<p class="pa-edited"><span class="tag ok"><i data-lucide="pencil"></i> edited and re-checked</span> <button class="icon-btn no-print" id="undo-edits"><i data-lucide="undo-2"></i> Undo all edits</button></p>` : ""}
       <div class="pa-act no-print">
         ${others > 0 ? `<button class="btn btn-gold btn-sm" id="others"><i data-lucide="shuffle"></i> Show me another way</button>` : ""}
@@ -57,7 +74,7 @@ function render(state, plan, fresh) {
     <div class="pa-facts">
       <button type="button" data-info="budget"><i data-lucide="wallet"></i><span><b>≈ ${money(plan.cost.perPerson)}</b> per person</span></button>
       <button type="button" data-info="stay"><i data-lucide="bed-double"></i><span><b>${plan.hotel ? "Your hotel" : `${plan.segments.length} area${plan.segments.length > 1 ? "s" : ""}`}</b> to stay</span></button>
-      <button type="button" data-info="notes"><i data-lucide="${warn ? "bell-ring" : "info"}"></i><span><b>${warn || "Good"}</b> ${warn ? `thing${warn > 1 ? "s" : ""} to arrange or check` : "to know"}</span></button>
+      <button type="button" data-info="notes"><i data-lucide="${left ? "list-checks" : "circle-check"}"></i><span id="todo-left">${todoLeft(left)}</span></button>
       <span class="pa-fact"><i data-lucide="map-pin"></i><span><b>${f.visits.length}</b> stops, timed for your dates</span></span>
     </div>
     <div class="pa-body">
@@ -70,6 +87,7 @@ function render(state, plan, fresh) {
   icons();
   $("#others")?.addEventListener("click", () => openOptions(state));
   $("#adjust").addEventListener("click", () => window.dispatchEvent(new Event("rihla-adjust")));
+  $("#been")?.addEventListener("click", () => { state.req.been = true; window.dispatchEvent(new Event("rihla-build")); });
   $("#share-btn").addEventListener("click", () => window.dispatchEvent(new Event("rihla-share")));
   $("#ics-btn").addEventListener("click", () => downloadICS(plan, state));
   $("#print-btn").addEventListener("click", () => printPlan(plan, state));
@@ -81,9 +99,25 @@ function render(state, plan, fresh) {
   loadNarration(state, plan);
 }
 
-const INFO = { budget: ["What it costs", "الميزانية"], stay: ["Where to stay", "الإقامة"], notes: ["Good to know", "نصائح"] };
+const INFO = { budget: ["What it costs", "الميزانية"], stay: ["Where to stay", "الإقامة"], notes: ["Before you go", "قبل السفر"] };
 function openInfo(k, plan, state) {
-  openSheet({ title: INFO[k][0], ar: INFO[k][1], cls: "sh-info", html: { budget, stay: stays, notes }[k](plan, state) });
+  openSheet({ title: INFO[k][0], ar: INFO[k][1], cls: "sh-info", html: { budget, stay: stays, notes: (p, s) => checklist(p, s) + notes(p, s) }[k](plan, state), onOpen: d => $$("[data-todo]", d).forEach(b => b.addEventListener("change", () => {
+    const done = new Set(doneOf(plan)); b.checked ? done.add(b.dataset.todo) : done.delete(b.dataset.todo);
+    store.set("todo", { start: plan.days[0].date, done: [...done] });
+    const n = $$("[data-todo]", d).filter(x => !x.checked).length;
+    $("#todo-left").innerHTML = todoLeft(n);
+  })) });
+}
+const todoLeft = n => (n ? `<b>${n}</b> thing${n > 1 ? "s" : ""} to do before you go` : "<b>All set</b> nothing left to arrange");
+// what the traveler ticked; kept per trip start date, so another plan for the same dates keeps the ticks
+function doneOf(plan) { const t = store.get("todo", null); return t && t.start === plan.days[0].date ? t.done : []; }
+function checklist(plan, state) {
+  const done = new Set(doneOf(plan)), G = { hotel: ["Hotels", "bed-double"], book: ["Book ahead", "ticket"], maybe: ["Worth booking", "calendar-check"], check: ["Check the hours", "clock-alert"], pack: ["Pack", "shirt"] };
+  const list = todo(plan, state.data, state.req);
+  return Object.entries(G).map(([g, [t, ic]]) => {
+    const xs = list.filter(x => x.g === g);
+    return xs.length ? `<h3 class="td-h"><i data-lucide="${ic}"></i>${t}</h3><ul class="td">${xs.map(x => `<li><label><input type="checkbox" data-todo="${esc(x.k)}" ${done.has(x.k) ? "checked" : ""}><span><b>${esc(x.t)}</b>${x.s ? `<small>${esc(x.s)}</small>` : ""}</span></label>${x.url ? `<a class="btn btn-ghost btn-sm" href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.go)} <i data-lucide="external-link"></i></a>` : ""}</li>`).join("")}</ul>` : "";
+  }).join("");
 }
 function printPlan(plan, state) {
   $("#detail").insertAdjacentHTML("beforeend", `<div class="print-only">${stays(plan, state)}${budget(plan, state)}${notes(plan, state)}</div>`);
@@ -213,12 +247,14 @@ function itinerary(plan, state) {
     let n = 0;
     const items = (d.items || []).map((it, k) => it.type === "travel" ? travelLine(it, data, d, k) : it.type === "meal" ? mealLine(it, data) : stopCard(data.poisById.get(it.id), it, d, ++n)).join("");
     const names = (d.visits || []).map(id => shortName(data.poisById.get(id).name));
-    return `<section class="day" id="day-${d.i}" style="--c:${colorOf(d.i)};--i:${d.i}">
+    const route = dayRoute(d, data), today = todayIn(plan)?.i === d.i;
+    return `<section class="day${today ? " today" : ""}" id="day-${d.i}" style="--c:${colorOf(d.i)};--i:${d.i}">
       <button type="button" class="day-head" aria-expanded="false"><span class="num">${d.i + 1}</span>
-        <span class="dh-t"><b data-day-title="${d.i}">${esc(dayTitle(d, data))}</b><span>${fmtDate(d.date)}${d.high ? ` · ${d.high}°` : ""}${d.kind.move ? " · moving day" : ""}${d.ramadan ? " · Ramadan" : ""}</span></span>
+        <span class="dh-t"><b data-day-title="${d.i}">${esc(dayTitle(d, data))}</b><span>${fmtDate(d.date)}${d.high ? ` · ${d.high}°` : ""}${d.kind.move ? " · moving day" : ""}${d.ramadan ? " · Ramadan" : ""}${today ? ` <em class="now">Today</em>` : ""}</span></span>
         <i data-lucide="chevron-down" class="chev"></i></button>
       ${names.length ? dayStrip(d, data, colorOf(d.i), d.hot) : ""}
       <div class="day-fold" inert><div><p class="day-text" data-day-text="${d.i}" hidden></p>
+        ${route ? `<a class="btn btn-ghost btn-sm day-go no-print" href="${esc(route)}" target="_blank" rel="noopener"><i data-lucide="navigation"></i> Open this day in Google Maps</a>` : ""}
         <ul class="tl">${transferLine(d.transfer, d, d.kind.arrival ? "arrive" : "move")}${items || `<li><span class="time"></span><span class="dot"></span><div class="muted">${d.kind.departure ? "Departure day: time to pack and get to the airport." : "Free time: rest at the hotel, the pool or the beach."}</div></li>`}${transferLine(d.depTransfer, d, "depart")}</ul>
       </div></div></section>`;
   }).join("");
@@ -256,7 +292,7 @@ function stays(plan, state) {
       ${tiers}
       ${st.tips?.length ? `<div class="small muted" style="margin-top:6px">Tip: ${esc(st.tips[0])}</div>` : ""}
       <div class="small muted">${esc(st.price_note || "")}</div>
-      <div><a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="https://www.booking.com/searchresults.html?ss=${encodeURIComponent(st.name.split(/[&,(]/)[0].trim() + ", United Arab Emirates")}&checkin=${plan.days.find(d => d.zone === s.zone)?.date}&group_adults=${Math.max(1, req.party.adults + req.party.seniors)}&group_children=${req.party.children}"><i data-lucide="search"></i> Search hotels for these dates</a></div>
+      <div><a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="https://www.booking.com/searchresults.html?ss=${encodeURIComponent(st.name.split(/[&,(]/)[0].trim() + ", United Arab Emirates")}${stayDates(plan, s)}&group_adults=${Math.max(1, req.party.adults + req.party.seniors)}&group_children=${req.party.children}"><i data-lucide="search"></i> Search hotels for these dates</a></div>
     </div>`;
   }).join("") + `<p class="small muted">Prices are typical ranges for a standard double room, not live quotes.</p>`;
 }
@@ -283,7 +319,7 @@ function notes(plan, state) {
   const { data, context } = { ...state, context: state.result.context };
   const groups = { book: ["Book ahead", "ticket"], dress: ["Dress codes", "shirt"], hours: ["Check opening hours", "clock-alert"], verify: ["Details to verify", "circle-help"], heat: ["Heat", "sun"], ramadan: ["Ramadan", "moon-star"], free: ["Free time", "coffee"], missed: ["Not included", "circle-slash"] };
   const by = {};
-  for (const i of plan.issues) (by[i.kind] ||= []).push(i);
+  for (const i of plan.issues) if (!["book", "hours", "dress"].includes(i.kind)) (by[i.kind] ||= []).push(i);
   const general = [
     "The weekend is Saturday–Sunday. Friday prayers (around 12:15–14:00) close mosques to visitors and shift some opening hours.",
     "Dress modestly in malls, souks and heritage sites; cover shoulders and knees at mosques (women also need a headscarf).",
