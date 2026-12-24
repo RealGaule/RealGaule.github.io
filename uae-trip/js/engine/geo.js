@@ -62,13 +62,13 @@ export class Geo {
   // A leg between two points for a traveller profile.
   // mode: "car" (own/rental car), or "nocar" (metro/taxi/bus chosen automatically)
   leg(aId, bId, opt = {}) {
-    const k = `${aId}|${bId}|${opt.mode}|${opt.tier}|${opt.party}|${opt.luggage ? 1 : 0}`;
+    const k = `${aId}|${bId}|${opt.mode}|${opt.tier}|${opt.party}|${opt.luggage ? 1 : 0}|${opt.easy ? 1 : 0}`;
     let v = (this.legCache ||= new Map()).get(k);
     if (!v) { v = this.legRaw(aId, bId, opt); this.legCache.set(k, v); }
     return v;
   }
 
-  legRaw(aId, bId, { mode = "nocar", tier = "mid", party = 1, luggage = false } = {}) {
+  legRaw(aId, bId, { mode = "nocar", tier = "mid", party = 1, luggage = false, easy = false } = {}) {
     const d = this.drive(aId, bId);
     if (d.km < 0.6) return { mode: "walk", min: Math.max(3, Math.round(d.km * 14)), aed: 0, km: d.km };
     const a = this.pts.get(aId), b = this.pts.get(bId);
@@ -95,6 +95,7 @@ export class Geo {
     }
     const vot = { budget: 35, mid: 120, upscale: 260, luxury: 700 }[tier] ?? 120;
     const walkPenalty = c => (c.mode === "metro" || c.mode === "bus" ? (tier === "luxury" ? 400 : tier === "upscale" ? 60 : 8) : 0) +
+      (easy ? ({ bus: 200, metro: 40 }[c.mode] || 0) : 0) +          // older travelers: no long bus rides and few station walks
       (luggage ? ({ bus: 200, metro: 150, train: 60 }[c.mode] || 0) : 0);
     cands.sort((x, y) => (x.aed + vot * x.min / 60 + walkPenalty(x)) - (y.aed + vot * y.min / 60 + walkPenalty(y)));
     return cands[0];

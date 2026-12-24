@@ -166,6 +166,12 @@ function simulate(order, base, day, opt, geo) {
       if (!lunch && at + mealLunch <= leave) { items.push({ type: "meal", meal: "lunch", at, dur: mealLunch, near: loc }); lunch = true; }
       t = leave;
     }
+    // on a hot day, an outdoor place that would fall at midday becomes a late-afternoon outing: rest and lunch near the hotel first
+    if (heatStrict && nVisits === 0 && !timed && p.setting === "outdoor" && t + leg.min < 16 * 60 && t + leg.min + p.duration_min > 11 * 60) {
+      const leave = 16 * 60 - leg.min, at = Math.max(t, 12 * 60 + 30);
+      if (!lunch && at + mealLunch <= leave) { items.push({ type: "meal", meal: "lunch", at, dur: mealLunch, near: loc }); lunch = true; }
+      cost += (leave - t) * 0.2; t = leave;
+    }
     // eat before a long leg if lunch time falls inside it
     if (!lunch && t < 15 * 60 && t + leg.min >= 13 * 60 && t >= 11 * 60 + 45) { items.push({ type: "meal", meal: "lunch", at: t, dur: mealLunch, near: loc }); t += mealLunch; lunch = true; }
     meal(loc, !includesDinner(p));
@@ -203,7 +209,7 @@ function simulate(order, base, day, opt, geo) {
   items.push({ type: "travel", from: loc, to: endBase || base, at: t, ...back, home: true });
   t += back.min; cost += back.min;
   const nightOk = order.some(p => (p.best_time || []).includes("night"));
-  if (t > end + (nightOk ? 90 : 0)) return null;
+  if (t > end + (nightOk ? 90 : opt.named && order.filter(p => opt.named.has(p.id)).length > (heatStrict ? 0 : 1) ? 60 : 0)) return null;   // named places may end the day an hour later
   return { items, end: t, cost, active };
 }
 
@@ -256,7 +262,7 @@ function dayOptions(req, day, kind, pr, ctx) {
   return {
     start, end, maxActive, pace,
     heatStrict: day.hot && (pr.heat_safe === "must" || pr.heat_safe === "important"),
-    legOpt: { mode: req.car ? "car" : "nocar", tier: req.budget?.tier || "mid", party: partySize(req) },
+    legOpt: { mode: req.car ? "car" : "nocar", tier: req.budget?.tier || "mid", party: partySize(req), easy: !!(req.party?.seniors || req.party?.wheelchair) },
     mealLunch: pace === "relaxed" ? 75 : 60, mealDinner: pace === "relaxed" ? 90 : 75,
   };
 }
@@ -267,12 +273,13 @@ const partySize = req => Math.max(1, (req.party?.adults || 0) + (req.party?.chil
 function planDay(ctx, req, geo, pool, used, base, day, kind, util, catCount, forced, lowTransitW, seg, later = []) {
   const pr = prefsOf(req);
   const opt = dayOptions(req, day, kind, pr, ctx);
+  opt.named = forced;
   if (opt.end - opt.start < 120 || opt.maxActive < 60) return { items: [], visits: [], opt, empty: true };
   // radius: arrival, departure and moving days stay close; one long day trip per segment of 3+ nights
   const FAR = 65;
   const maxOneWay = kind.arrival || kind.departure ? 40 : kind.move ? 55 : seg.farLeft > 0 ? (opt.pace === "relaxed" ? 95 : 130) : FAR;
   const lam = { must: 1.4, important: 1.0, neutral: 0.6, avoid: 0.3 }[lowTransitW];
-  const avail = pool.filter(p => !used.has(p.id) && p.months_open.includes(day.month) && geo.drive(base, p.id).min <= maxOneWay &&
+  const avail = pool.filter(p => !used.has(p.id) && p.months_open.includes(day.month) && geo.drive(base, p.id).min <= (forced.has(p.id) && maxOneWay === FAR ? 95 : maxOneWay) &&   // a named place may take a second long day
     (req.pins?.[p.id] === undefined || req.pins[p.id] === day.i) &&
     // no long trip today to a place the traveler will be sleeping near in a few days
     !(geo.drive(base, p.id).min > 50 && later.some(z => geo.drive("stay:" + z, p.id).min <= 40)));
@@ -288,9 +295,10 @@ function planDay(ctx, req, geo, pool, used, base, day, kind, util, catCount, for
   // explicit pins (the stop the user just moved or added) come before frozen ones, so they win if not all fit
   const explicit = new Set(req.explicitPins || []);
   const pinned = pool.filter(p => req.pins?.[p.id] === day.i && !used.has(p.id)).sort((a, b) => explicit.has(b.id) - explicit.has(a.id));
-  let bestDay = null;
-  const anchors = pinned.length ? [{ p: pinned[0] }] : ranked.slice(0, 4);
+  let bestDay = null, tried = 0;
+  const anchors = pinned.length ? [{ p: pinned[0] }] : ranked.slice(0, 30);
   for (const { p: anchor } of anchors) {
+    if (tried >= 4) break;           // the four best that can be done that day
     let set = pinned.length ? pinned.slice(0, 6) : [anchor];
     let sched = bestOrder(set, base, day, opt, geo);
     if (!sched && pinned.length) {
@@ -300,12 +308,13 @@ function planDay(ctx, req, geo, pool, used, base, day, kind, util, catCount, for
       if (!set.length) continue;
     }
     if (!sched) continue;
+    tried++;
     // a hotel-pickup experience (desert safari etc.) leaves from the hotel: fill the rest of the day near the base
     const hub = PICKUP(anchor) ? base : anchor.id;
-    const near = avail.filter(q => q !== anchor && geo.drive(hub, q.id).min <= (lam > 0.9 ? 25 : 35))
+    const near = avail.filter(q => q !== anchor && geo.drive(hub, q.id).min <= (forced.has(q.id) ? 45 : lam > 0.9 ? 25 : 35))
       .map(q => ({ q, v: value(q) + (forced.has(q.id) ? 5 : 0) }))
       .filter(x => x.v > 0.08)
-      .sort((a, b) => b.v / Math.sqrt(b.q.duration_min) - a.v / Math.sqrt(a.q.duration_min));
+      .sort((a, b) => forced.has(b.q.id) - forced.has(a.q.id) || b.v / Math.sqrt(b.q.duration_min) - a.v / Math.sqrt(a.q.duration_min));   // named places first
     let order = sched.items.filter(i => i.type === "visit").map(i => set.find(p => p.id === i.id));
     // after a user edit, days keep exactly their pinned stops
     for (const { q } of (req.lockPinned && pinned.length ? [] : near)) {
@@ -483,7 +492,7 @@ function buildPlanOnce(data, req, ctx, geo, tmpl, variant, pool, extraForced = [
     const kind = { arrival: day.i === 0, departure: day.i === req.days - 1, move: prevSeg && prevSeg !== seg };
     const base = "stay:" + seg.zone;
     if (seg.farLeft === undefined) seg.farLeft = seg.nights >= 6 ? 2 : seg.nights >= 3 ? 1 : 0;
-    const legOpt = { mode: req.car ? "car" : "nocar", tier: req.budget?.tier || "mid", party: partySize(req), luggage: true };
+    const legOpt = { mode: req.car ? "car" : "nocar", tier: req.budget?.tier || "mid", party: partySize(req), easy: !!(req.party?.seniors || req.party?.wheelchair), luggage: true };
     const transfer = kind.arrival ? { from: arr, to: base, ...geo.leg(arr, base, legOpt) }
       : kind.move ? { from: "stay:" + prevSeg.zone, to: base, ...geo.leg("stay:" + prevSeg.zone, base, legOpt) } : null;
     const depTransfer = kind.departure ? { from: base, to: dep, ...geo.leg(base, dep, legOpt) } : null;
