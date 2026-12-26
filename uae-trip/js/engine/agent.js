@@ -178,6 +178,35 @@ export function repairTimes(itin, data, opts = {}) {
   return { itin: out, changes };
 }
 
+// A stop on its weekly closing day is moved to a day when it is open, by trading places with a stop of that day, when that
+// leaves fewer problems. Only if no trade works does the model look for another place.
+export function moveClosed(itin, data, opts = {}) {
+  let cur = JSON.parse(JSON.stringify(itin)), chk = checkItinerary(cur, data, opts); const moves = [];
+  const nm = s => s.place || s.name, sev = c => c.summary.hard * 100 + c.summary.soft;
+  for (const i of chk.issues.filter(x => x.severity === "hard" && x.kind === "closed_day")) {
+    const a = i.day - 1, k = cur.days[a]?.stops.findIndex(s => nm(s) === i.stop), p = data.poisById.get(i.evidence?.id);
+    if (!p || k < 0) continue;
+    let best = null;
+    cur.days.forEach((d, b) => {
+      const date = normDate(d.date);
+      if (b === a || !date || !openIntervals(p, date)?.length) return;
+      d.stops.forEach((t, j) => {
+        if ((t.type || "visit") !== "visit") return;
+        const c = JSON.parse(JSON.stringify(cur)), x = c.days[a].stops[k], y = c.days[b].stops[j];
+        c.days[a].stops[k] = { ...y, start: x.start, end: x.end }; c.days[b].stops[j] = { ...x, start: y.start, end: y.end };
+        const r = repairTimes(c, data, opts).itin, rc = checkItinerary(r, data, opts);
+        if (rc.issues.some(q => q.severity === "hard" && (q.stop === nm(x) || q.stop === nm(y)))) return;
+        if (rc.summary.hard < chk.summary.hard && (!best || sev(rc) < sev(best.rc))) best = { r, rc, b, j, other: nm(y) };
+      });
+    });
+    if (!best) continue;
+    const s = best.r.days[best.b].stops[best.j], day = n => new Date(normDate(cur.days[n].date) + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" });
+    moves.push({ place: i.stop, day: i.day, problem: i.text, to_day: best.b + 1, traded_with: best.other, fix: `Moved to ${day(best.b)}${s.start ? `, ${s.start}` : ""}, when it is open. ${best.other} takes its place on ${day(a)}.` });
+    cur = best.r; chk = best.rc;
+  }
+  return { itin: cur, moves };
+}
+
 // K2 often returns only the days it changed: keep every original day the fix left out, in date order.
 export function mergeDays(orig, fixed) {
   const key = d => normDate(d.date) || d.date;
@@ -205,7 +234,16 @@ export async function runAgent({ task, data, callModel, onStep = () => {}, maxSt
     const t0 = Date.now(), out = tools.check_itinerary(itinerary);
     trace.push({ tool: "check_itinerary", args: itinerary, view: out.view, ms: Date.now() - t0 }); onStep(trace.at(-1), trace);
     messages.push({ role: "assistant", content: "", tool_calls: [{ id: "call_check_0", type: "function", function: { name: "check_itinerary", arguments: JSON.stringify(itinerary) } }] });
-    messages.push({ role: "tool", tool_call_id: "call_check_0", content: JSON.stringify(out.result).slice(0, 12000) });
+    const mv = moveClosed(itinerary, data, { wheelchair: state.wheelchair });
+    let result = out.result;
+    if (mv.moves.length) {      // the model goes on from the plan with the moves in it
+      const first = { ...state };
+      result = { ...tools.check_itinerary(mv.itin).result, already_fixed_by_moving: mv.moves.map(({ place, day, problem, fix }) => ({ place, day, problem, fix })), itinerary_now: mv.itin,
+        note: "Rihla already moved the stops in already_fixed_by_moving. Work from itinerary_now: keep those stops where they are now, and fix only the issues listed here." };
+      state.firstCheck = first.firstCheck; state.lastCheck = first.lastCheck; state.moved = mv;
+      trace.push({ tool: "recheck", view: `Kept ${mv.moves.map(m => m.place).join(", ")}: moved to a day when ${mv.moves.length > 1 ? "they are" : "it is"} open`, ms: 0 }); onStep(trace.at(-1), trace);
+    }
+    messages.push({ role: "tool", tool_call_id: "call_check_0", content: JSON.stringify(result).slice(0, 12000) });
   }
   for (let step = 0; step < maxSteps; step++) {
     const t0 = Date.now();
@@ -229,6 +267,7 @@ export async function runAgent({ task, data, callModel, onStep = () => {}, maxSt
       const name = tc.function?.name; let args = {};
       try { args = JSON.parse(tc.function?.arguments || "{}"); } catch { args = null; }
       if (name === "finish" && args) {
+        if (state.moved && !args.fixed_itinerary?.days?.length && !checkItinerary(state.moved.itin, data, { wheelchair: state.wheelchair }).summary.hard) args.fixed_itinerary = state.moved.itin;   // the moves were the whole fix
         // hard problems but no corrected plan: ask once for one (K2 sometimes describes the fix only in words)
         if (!args.fixed_itinerary?.days?.length && state.firstCheck?.summary.hard > 0 && !state.askedFix) {
           state.askedFix = true;
@@ -237,7 +276,21 @@ export async function runAgent({ task, data, callModel, onStep = () => {}, maxSt
           continue;
         }
         // adapt: re-check the agent's own corrected itinerary; one revision round if it still has hard problems
-        if (args.fixed_itinerary?.days?.length && state.firstCheck) args.fixed_itinerary = mergeDays(state.firstCheck.itinerary, args.fixed_itinerary);
+        if (args.fixed_itinerary?.days?.length && state.firstCheck) args.fixed_itinerary = mergeDays(state.moved?.itin || state.firstCheck.itinerary, args.fixed_itinerary);
+        // a moved stop must still be in the plan, on its new day
+        if (state.moved && args.fixed_itinerary?.days?.length) {
+          const at = (m, it) => (it.days || []).some(d => normDate(d.date) === normDate(state.moved.itin.days[m.to_day - 1].date) && d.stops.some(s => matchPlace(s.place || s.name, data)?.p.id === matchPlace(m.place, data)?.p.id));
+          const lost = state.moved.moves.filter(m => !at(m, args.fixed_itinerary));
+          if (lost.length && !state.askedMoves) {
+            state.askedMoves = true;
+            trace.push({ tool: "recheck", view: `${lost.map(m => m.place).join(", ")} was dropped; asking to keep it`, ms: Date.now() - t0 }); onStep(trace.at(-1), trace);
+            messages.push({ role: "tool", tool_call_id: tc.id, content: JSON.stringify({ not_accepted: `Keep ${lost.map(m => `${m.place} on day ${m.to_day}`).join(", ")}, as in itinerary_now. Call finish again.`, itinerary_now: state.moved.itin }) });
+            continue;
+          }
+          // the fix of a moved stop is written by code, so it says what really happened
+          const same = (x, m) => matchPlace(x, data)?.p.id === matchPlace(m.place, data)?.p.id, kept = state.moved.moves.filter(m => !lost.includes(m));
+          args.problems = [...kept.map(({ day, place, problem, fix }) => ({ day, place, problem, fix })), ...(Array.isArray(args.problems) ? args.problems : []).filter(p => p && !kept.some(m => same(p.place, m)))];
+        }
         if (args.fixed_itinerary?.days?.length) {
           let rc = checkItinerary(args.fixed_itinerary, data, { wheelchair: state.wheelchair });
           if (state.best && state.best.hard < rc.summary.hard) {   // the model checked a better version itself: use that one

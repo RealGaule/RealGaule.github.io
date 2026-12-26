@@ -70,7 +70,8 @@ export class Geo {
 
   legRaw(aId, bId, { mode = "nocar", tier = "mid", party = 1, luggage = false, easy = false } = {}) {
     const d = this.drive(aId, bId);
-    if (d.km < 0.6) return { mode: "walk", min: Math.max(3, Math.round(d.km * 14)), aed: 0, km: d.km };
+    const onFoot = tier === "budget" && mode !== "car" && !luggage && !easy ? 1.3 : 0.6;     // km; a tight budget walks up to about 18 minutes
+    if (d.km < onFoot) return { mode: "walk", min: Math.max(3, Math.round(d.km * 14)), aed: 0, km: d.km };
     const a = this.pts.get(aId), b = this.pts.get(bId);
     if (mode === "car") {
       const fuel = d.km * this.fuelPerKm();
@@ -93,10 +94,15 @@ export class Geo {
         cands.push({ mode: "bus", min: Math.round((bus.duration_min || x.min * 1.35) + 35), aed: Math.round(bus.fare_aed * party + 2 * this.taxiFare(a.emirate, 6)), km: d.km, route: bus.route });
       }
     }
+    // tight budget: city buses inside Dubai or Abu Dhabi. The time is an estimate; the line comes from the map link.
+    if (tier === "budget" && !luggage && !easy && d.km > 1.5 && d.km < 25 && this.railRegion(a) && this.railRegion(a) === this.railRegion(b) && this.railRegion(a) !== "fuj") {
+      const auh = this.railRegion(a) === "auh", fare = auh ? Math.min(5, 2 + 0.05 * d.km) : d.km < 5 ? 3 : d.km < 12 ? 5 : 7.5;
+      cands.push({ mode: "bus", min: Math.round(d.min * 1.6 + 16), aed: Math.round(fare * party), km: d.km, city: true, note: "City bus: the time is an estimate. Open the route in Google Maps for the line and the stop." });
+    }
     const vot = { budget: 35, mid: 120, upscale: 260, luxury: 700 }[tier] ?? 120;
-    const walkPenalty = c => (c.mode === "metro" || c.mode === "bus" ? (tier === "luxury" ? 400 : tier === "upscale" ? 60 : 8) : 0) +
+    const walkPenalty = c => (c.mode === "metro" || c.mode === "bus" ? (tier === "luxury" ? 400 : tier === "upscale" ? 60 : tier === "budget" ? 2 : 8) : 0) +
       (easy ? ({ bus: 200, metro: 40 }[c.mode] || 0) : 0) +          // older travelers: no long bus rides and few station walks
-      (luggage ? ({ bus: 200, metro: 150, train: 60 }[c.mode] || 0) : 0);
+      (luggage ? ({ bus: 200, metro: tier === "budget" ? 15 : 150, train: 60 }[c.mode] || 0) : 0);
     cands.sort((x, y) => (x.aed + vot * x.min / 60 + walkPenalty(x)) - (y.aed + vot * y.min / 60 + walkPenalty(y)));
     return cands[0];
   }

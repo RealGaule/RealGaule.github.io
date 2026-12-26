@@ -10,6 +10,7 @@ import { newIntake, noteSaid, nextQuestion, applyOption, mergeParty, recap } fro
 import { proposeEdit, applyEdit, undoEdit } from "./detail.js";
 import { runCheck, checkReport, previewReport, reportView, traceHTML, reportAction, checkMap, CHECK_EXAMPLES } from "./checker.js";
 import { openPlace } from "./place.js";
+import { layoverAnswer } from "../engine/layover.js";
 import { go, view, reduced, fromHash } from "./stage.js";
 
 let S, H;                       // app state; hooks { startTrip, build, working, restoreReq, renderPicked, save }
@@ -165,6 +166,7 @@ const beside = () => ["plan", "explore"].includes(view());     // the box sits u
 // a message in another language is put into English first: the search and the routing read English; the answer comes back in the traveler's language
 async function say(t, m = null) {
   if (busy) return;
+  if (S.intake?.on && layoverAnswer(t, S.data, new Date().toISOString().slice(0, 10))) { setIntake(null); return send(t, "ask"); }
   if (S.intake?.on && view() === "talk" && !A.looksLikeItinerary(t)) return hear(t);        // K2 reads any language here: no translation first
   if (m === "check" || A.looksLikeItinerary(t) || !A.isForeign(t)) return send(t, m || A.route(t, { planOpen: !!openPlan() }));
   busy = true; $("#ast-send").disabled = true;
@@ -327,6 +329,8 @@ function finish() {
 }
 
 async function doAsk(text, en = text) {
+  const lay = layoverAnswer(en, S.data, new Date().toISOString().slice(0, 10));
+  if (lay) return push({ who: "ai", text: lay.text, places: lay.places, follow: [], ask: en });
   const ctx = context();
   const facts = A.retrieve(en, S.data, { req: S.req, plan: ctx.plan, plans: ctx.plans });
   // the settings start from defaults: until the traveler has said something, they are not "your trip"

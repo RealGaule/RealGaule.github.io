@@ -15,7 +15,7 @@ const nice = s => { const d = new Date(s + "T12:00:00Z"); return `${MONTH[d.getU
 export function noteSaid(it, changes) {
   const add = k => { if (!it.said.includes(k)) it.said.push(k); };
   for (const c of changes) {
-    if (c.kind === "party") add("who"); else if (c.kind === "tier") add("budget"); else if (c.kind === "must") add("loves");
+    if (c.kind === "party") add("who"); else if (c.kind === "tier") add("budget"); else if (c.kind === "must" || c.kind === "waterpark") add("loves");
     else if (c.kind === "times") add("times");
     else if (c.kind === "pref") { if (W.LOVES.includes(c.k)) { if (c.v !== "avoid") add("loves"); } else add(c.k); }
     else add(c.kind);           // start, days, where, car, pace, veg, arr, dep, skip
@@ -43,7 +43,7 @@ export function recap(changes, req) {
   if (changes.some(c => c.k === "alcohol" && c.v === "avoid")) out.push("no alcohol");
   if (changes.some(c => c.k === "low_transit" && c.v !== "avoid")) out.push("no long drives");
   if (changes.some(c => c.k === "avoid_crowds")) out.push("away from the crowds");
-  for (const k of ["been", "car", "tier", "times", "veg", "must", "skip", "arr", "dep"]) out.push(...txt(k));
+  for (const k of ["waterpark", "been", "car", "tier", "times", "veg", "must", "skip", "arr", "dep"]) out.push(...txt(k));
   return out.filter(Boolean);
 }
 

@@ -59,10 +59,14 @@ export function firstVisit(req) {
   return !req.been && !up("offbeat") && !up("avoid_crowds") && p.landmark !== "avoid";
 }
 
+// on a tight budget a costly icon is not assumed: it comes in only when the traveler asks for landmarks or names it
+const TIGHT = 100;   // AED
+const costly = (p, req) => req.budget?.tier === "budget" && (p?.price_aed?.min || 0) > TIGHT && !["important", "must"].includes(req.prefs?.landmark);
+
 export function placeUtility(p, req, variant) {
   const pr = prefsOf(req);
   let u = 0.55 * variant.sig * p.signature / 3;
-  if (firstVisit(req) && CLASSICS.includes(p.id)) u += (OUTDOOR.some(k => pr[k] === "important" || pr[k] === "must") ? 0.25 : 0.7) * variant.sig;
+  if (firstVisit(req) && CLASSICS.includes(p.id) && !costly(p, req)) u += (OUTDOOR.some(k => pr[k] === "important" || pr[k] === "must") ? 0.25 : 0.7) * variant.sig;
   for (const k of INTERESTS) u += PICK_W[pr[k]] * (p.tags[k] || 0) / 3;
   u += PICK_W[pr.luxury] * 0.6 * (p.tags.luxury || 0) / 3;
   u += (PICK_W[pr.offbeat] * 0.7 + variant.off) * p.offbeat / 3;
@@ -71,9 +75,9 @@ export function placeUtility(p, req, variant) {
   if (pr.alcohol === "important" || pr.alcohol === "must") u += p.alcohol ? 0.4 : 0;
   if (pr.alcohol === "avoid" && p.alcohol && p.category === "nightlife") return -9;
   // price sensitivity
-  const price = p.price_aed ? (p.price_aed.min + p.price_aed.max) / 2 : 0;
+  const price = p.price_aed ? (p.price_aed.min + p.price_aed.max) / 2 : p.kind === "experience" ? 150 : 0;      // a tour without a published price is not free
   const tier = req.budget?.tier || "mid";
-  let priceW = { budget: 1.0, mid: 0.45, upscale: 0.15, luxury: 0.02 }[tier] + (pr.value === "important" || pr.value === "must" ? 0.5 : 0);
+  let priceW = { budget: 2.4, mid: 0.45, upscale: 0.15, luxury: 0.02 }[tier] + (pr.value === "important" || pr.value === "must" ? 0.5 : 0);
   // a tight daily budget makes paid places costlier to include
   if (req.budget?.perPersonAED) priceW += Math.min(2.5, 400 / Math.max(80, req.budget.perPersonAED / Math.max(1, req.days))) * (pr.budget_fit === "must" ? 1.5 : 1);
   u -= priceW * Math.log1p(price / 120) * 0.35;
@@ -148,7 +152,7 @@ function simulate(order, base, day, opt, geo) {
     if (!lunch && t >= 12 * 60 + 15 && t < 15 * 60) {
       items.push({ type: "meal", meal: "lunch", at: t, dur: mealLunch, near }); t += mealLunch; lunch = true;
     }
-    if (!dinner && forDinnerOk && t >= 19 * 60 + 15) {
+    if (!dinner && forDinnerOk && t >= (opt.dinnerFrom || 19 * 60) + 15) {
       items.push({ type: "meal", meal: "dinner", at: t, dur: mealDinner, near }); t += mealDinner; dinner = true;
     }
   };
@@ -176,7 +180,7 @@ function simulate(order, base, day, opt, geo) {
     if (!lunch && t < 15 * 60 && t + leg.min >= 13 * 60 && t >= 11 * 60 + 45) { items.push({ type: "meal", meal: "lunch", at: t, dur: mealLunch, near: loc }); t += mealLunch; lunch = true; }
     meal(loc, !includesDinner(p));
     items.push({ type: "travel", from: loc, to: p.id, at: t, ...leg });
-    t += leg.min; cost += leg.min;
+    t += leg.min; cost += leg.min + (legOpt.tier === "budget" ? 0.5 * (leg.aed || 0) / legOpt.party : 0);      // a tight budget: AED 2 of fare weighs like a minute
     if (!timed || t + mealLunch <= pref) meal(p.id, !includesDinner(p));
     const { iv, assumed } = hoursOn(p, day);
     if (pref !== null && t < pref && pref - t <= (timed ? 240 : 75)) { cost += (pref - t) * 0.25; t = pref; }
@@ -203,13 +207,13 @@ function simulate(order, base, day, opt, geo) {
   }
   meal(loc);
   if (!lunch && t >= 12 * 60 && t < 15 * 60 + 30) { items.push({ type: "meal", meal: "lunch", at: t, dur: mealLunch, near: loc }); t += mealLunch; lunch = true; }
-  if (!dinner && t >= 17 * 60 + 30 && t <= 21 * 60 + 30) { const at = Math.max(t, 19 * 60); items.push({ type: "meal", meal: "dinner", at, dur: mealDinner, near: loc }); t = at + mealDinner; dinner = true; }
+  if (!dinner && t >= Math.min(17 * 60 + 30, opt.dinnerFrom || 1440) && t <= 21 * 60 + 30) { const at = Math.max(t, opt.dinnerFrom || 19 * 60); items.push({ type: "meal", meal: "dinner", at, dur: mealDinner, near: loc }); t = at + mealDinner; dinner = true; }
   const last = order[order.length - 1];
   const back = last && PICKUP(last) ? { mode: "pickup", min: geo.drive(loc, endBase || base).min, aed: 0, km: geo.drive(loc, endBase || base).km } : geo.leg(loc, endBase || base, legOpt);
   items.push({ type: "travel", from: loc, to: endBase || base, at: t, ...back, home: true });
   t += back.min; cost += back.min;
   const nightOk = order.some(p => (p.best_time || []).includes("night"));
-  if (t > end + (nightOk ? 90 : opt.named && order.filter(p => opt.named.has(p.id)).length > (heatStrict ? 0 : 1) ? 60 : 0)) return null;   // named places may end the day an hour later
+  if (t > end + (opt.fixedEnd ? 0 : nightOk ? 90 : opt.named && order.filter(p => opt.named.has(p.id)).length > (heatStrict ? 0 : 1) ? 60 : 0)) return null;   // named places may end the day an hour later
   return { items, end: t, cost, active };
 }
 
@@ -249,6 +253,9 @@ function dayOptions(req, day, kind, pr, ctx) {
   const lateW = pr.late_starts;
   let start = lateW === "must" || lateW === "important" ? 600 : pace === "packed" ? 510 : 570;
   let end = pace === "relaxed" ? 21 * 60 + 30 : pace === "packed" ? 23 * 60 + 15 : 22 * 60 + 30;
+  // children: dinner and bed come earlier ("early nights" means back by about 20:00)
+  const kids = req.party?.children > 0;
+  if (kids) end = Math.min(end, pace === "relaxed" ? 20 * 60 : 21 * 60 + 15);
   let maxActive = { relaxed: 330, balanced: 480, packed: 600 }[pace];
   // arrival: landing + 60 min at the airport + transfer + 30 min at the hotel
   if (kind.arrival) start = Math.max(start, { morning: 540, afternoon: 840, evening: 1170 }[req.arrive?.time || "afternoon"] + 60 + (kind.transferMin || 30) + 30);
@@ -259,8 +266,9 @@ function dayOptions(req, day, kind, pr, ctx) {
   if (kind.arrival) maxActive = Math.min(maxActive, 240);
   if (kind.move) maxActive = Math.min(maxActive, 360);
   if (kind.arrival || kind.departure) maxActive = Math.min(maxActive, Math.max(0, end - start - 60));
+  if (req.window) { start = req.window.from; end = req.window.to; maxActive = 480; }     // a layover: the hours outside the airport
   return {
-    start, end, maxActive, pace,
+    start, end, maxActive, pace, fixedEnd: kids || !!req.window, dinnerFrom: kids ? (pace === "relaxed" ? 17 * 60 + 30 : 18 * 60 + 15) : 0,
     heatStrict: day.hot && (pr.heat_safe === "must" || pr.heat_safe === "important"),
     legOpt: { mode: req.car ? "car" : "nocar", tier: req.budget?.tier || "mid", party: partySize(req), easy: !!(req.party?.seniors || req.party?.wheelchair) },
     mealLunch: pace === "relaxed" ? 75 : 60, mealDinner: pace === "relaxed" ? 90 : 75,
@@ -423,8 +431,14 @@ function routeOrder(geo, segs, startPt, endPt) {
 // ------------------------------------------------------------------ build one plan
 // Build a plan; if an interest marked important/must got no strong place at all, try again with the
 // best reachable place for it forced in, and keep whichever plan scores higher.
+export const WATER_PARKS = ["dxb-aquaventure", "dxb-wild-wadi", "auh-yas-waterworld"];
 function buildPlan(data, req, ctx, geo, tmpl, variant, pool) {
-  const p0 = buildPlanOnce(data, req, ctx, geo, tmpl, variant, pool);
+  let p0 = buildPlanOnce(data, req, ctx, geo, tmpl, variant, pool);
+  // "water parks" is a wish of its own: the best one near a hotel of this plan becomes a named place
+  if (p0 && req.waterPark && !req.lockPinned && !(req.mustSee || []).some(id => WATER_PARKS.includes(id))) {
+    const w = pool.filter(p => WATER_PARKS.includes(p.id) && p0.segments.some(sg => geo.drive("stay:" + sg.zone, p.id).min <= 60)).sort((a, b) => placeUtility(b, req, variant) - placeUtility(a, req, variant))[0];
+    if (w) { req = { ...req, mustSee: [...(req.mustSee || []), w.id] }; p0 = buildPlanOnce(data, req, ctx, geo, tmpl, variant, pool); }
+  }
   if (!p0 || req.lockPinned) return p0;
   const pr = prefsOf(req);
   const visited = p0.days.flatMap(d => d.visits || []).map(id => data.poisById.get(id));
@@ -445,10 +459,10 @@ function buildPlan(data, req, ctx, geo, tmpl, variant, pool) {
   // a first visit: try to fit the Burj Khalifa and the Grand Mosque, when a night is spent close enough
   const wishes = extra.length;
   if (firstVisit(req) && variant.sig === 1) for (const id of FIRST_TWO)
-    if (!visited.some(p => p.id === id) && !extra.includes(id) && pool.some(p => p.id === id) && p0.segments.some(sg => geo.drive("stay:" + sg.zone, id).min <= 45)) extra.push(id);
+    if (!costly(data.poisById.get(id), req) && !visited.some(p => p.id === id) && !extra.includes(id) && pool.some(p => p.id === id) && p0.segments.some(sg => geo.drive("stay:" + sg.zone, id).min <= 45)) extra.push(id);
   if (!extra.length) return p0;
   // the traveler's own wishes come before the icons: compare with only the wishes, and with both
-  const two = p => (extra.length > wishes ? 4 * FIRST_TWO.filter(id => p.days.some(d => (d.visits || []).includes(id))).length : 0);
+  const two = p => (extra.length > wishes ? (req.budget?.tier === "budget" ? 10 : 4) * FIRST_TWO.filter(id => p.days.some(d => (d.visits || []).includes(id))).length : 0);
   const rank = p => (p.scores.rejected ? -1000 : 0) + p.scores.overall + two(p);
   const tries = [wishes ? extra.slice(0, wishes) : null, extra.length > wishes ? extra : null].filter(Boolean).map(x => buildPlanOnce(data, req, ctx, geo, tmpl, variant, pool, x)).filter(Boolean);
   return tries.reduce((a, b) => (rank(b) >= rank(a) ? b : a), p0);
@@ -664,6 +678,18 @@ export function planOne(data, req, key) {
   return p;
 }
 
+// A few hours between two flights: one timed loop that starts and ends at the airport.
+// from, to: minutes of the day when the traveler can leave the airport and must be back there.
+export function layoverDay(data, { airport = "DXB", date, from, to, party = 1, prefs = {} }) {
+  const req = { start: date, days: 1, pace: "balanced", party: { adults: party }, budget: { tier: "mid" }, prefs, window: { from, to } };
+  const ctx = makeContext(data, req), pool = data.pois.filter(p => eligible(p, req, ctx) && p.confidence !== "low");
+  const util = new Map(pool.map(p => [p.id, placeUtility(p, req, VARIANTS.classic)]));
+  const day = ctx.days[0], res = planDay(ctx, req, data.geo, pool, new Set(), "apt:" + airport, day, {}, util, new Map(), new Set(), "important", { city: "", farLeft: 0 });
+  const p = { days: [{ ...day, ...res }] };
+  attachMeals(p, data, req, data.geo);
+  return p.days[0];
+}
+
 export function plan(data, req, { k = 4 } = {}) {
   const ctx = makeContext(data, req);
   const geo = data.geo;
@@ -683,7 +709,7 @@ export function plan(data, req, { k = 4 } = {}) {
   // the first two (Burj Khalifa and the Grand Mosque) together are worth 10 more: most first visitors expect both
   // someone who came for mountains, nature or adventure is not pulled to the two cities
   const pull = OUTDOOR.some(k => pr[k] === "important" || pr[k] === "must") ? 0 : 1;
-  const classic = p => pull * (4 * visitsOf(p).filter(id => CLASSICS.includes(id)).length + (FIRST_TWO.every(id => visitsOf(p).includes(id)) ? 10 : 0) - 8 * Math.max(0, p.segments.length - 2));
+  const classic = p => pull * (4 * visitsOf(p).filter(id => CLASSICS.includes(id) && !costly(data.poisById.get(id), req)).length + (FIRST_TWO.every(id => visitsOf(p).includes(id) || costly(data.poisById.get(id), req)) ? 10 : 0) - 8 * Math.max(0, p.segments.length - 2));
   let plans = selectDiverse(all, k, firstVisit(req) ? classic : undefined);
   // no plan meets every Must: show the closest one and say what is short, rather than nothing
   if (!plans.length && rejected.length) {

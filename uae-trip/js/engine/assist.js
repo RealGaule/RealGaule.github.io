@@ -6,6 +6,7 @@
 //   ground():    drops sentences whose clock times or prices do not appear in what K2 was given.
 //   localAnswer(): a plain answer straight from the records, for when K2 is offline or over its daily limit.
 //   nudge():     the teaser line and the quick questions for the part of the site the traveller is on.
+import { parseLayover, dateIn } from "./layover.js";
 import { DIMENSIONS } from "./dims.js";
 import * as W from "./wizard-map.js";
 
@@ -51,6 +52,7 @@ export function route(text, ctx = {}) {
   const t = String(text || "").trim().toLowerCase();
   if (!t) return "ask";
   if (looksLikeItinerary(text)) return "check";
+  if (parseLayover(text, "2026-01-01")) return "ask";          // hours between two flights: answered with a timed loop, not a trip
   const question = /\?\s*$/.test(t) || Q_START.test(t);
   const command = COMMAND.test(t);
   if (ctx.planOpen && EDIT_VERB.test(t) && (command || !question) && (EDIT_TARGET.test(t) || command)) return "edit";
@@ -322,6 +324,8 @@ export function retrieve(text, data, ctx = {}) {
     const use = pick.length ? pick : ["dubai_metro", "taxi"];
     notes.transport = Object.fromEntries(use.slice(0, 4).map(k => [k, clip(tr[k], 2200)]));
   }
+  // a date inside Ramadan: say so even when nobody asked
+  if (!notes.ramadan) { const d = dateIn(t, new Date().toISOString().slice(0, 10)), r = d && (cal.ramadan || []).find(x => d >= x.start && d <= x.end); if (r) { notes.ramadan = [r]; if (cal.ramadan_rules) notes.ramadan_rules = cal.ramadan_rules; } }
   if (Object.keys(notes).length) facts.notes = notes;
   return fitFacts(facts, 13000);
 }

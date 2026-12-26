@@ -139,7 +139,7 @@ export function startPreset(k) {
 
 // K2's reading of a trip description, as a list of changes (shared with the assistant)
 export const tripLine = r => { const t = W.reviewTokens(r, S.data); return [t.days + (W.whereText(r) ? ` in ${W.whereText(r)}` : ""), t.dates, t.party, [...t.musts, ...t.loves].slice(0, 2).join(", "), t.tier.toLowerCase()].filter(Boolean); };
-export const parsePreview = (r, text = "") => ({ changes: [...whereChange(text, r), ...k2Changes(r)], steps: W.stepsFromParse(r) });
+export const parsePreview = (r, text = "") => ({ changes: [...whereChange(text, r), ...k2Changes(r), ...(/\bwater[- ]?parks?\b/i.test(text) && !/\b(no|skip|avoid|hate|without)\b[^.,;]{0,20}water[- ]?park/i.test(text) ? [{ kind: "waterpark", v: true, text: "a water park" }] : [])], steps: W.stepsFromParse(r) });
 export function applyParsed(changes, steps) {
   applyK2(changes);
   const q = R();
@@ -178,6 +178,7 @@ function applyK2(changes) {
   for (const c of changes) {
     if (c.kind === "pref") W.setLevel(q, c.k, c.v);
     if (c.kind === "where") q.where = c.v;
+    if (c.kind === "waterpark") q.waterPark = true;
     if (c.kind === "days") q.days = c.v;
     if (c.kind === "start") q.start = c.v;
     if (c.kind === "arr") { q.arrive.airport = c.v; if (!changes.some(x => x.kind === "dep")) q.depart.airport = c.v; }
