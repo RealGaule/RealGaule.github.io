@@ -10,6 +10,7 @@ import { go, view, openSheet, closeSheet, reduced } from "./stage.js";
 import { travel } from "./scene.js";
 import { basis } from "../engine/intake.js";
 import { todo, dayRoute, todayIn, stayDates } from "../engine/trip.js";
+import { forecast, inRange, firstForecast, dayArea, areaName, sky, caution } from "../engine/weather.js";
 import { narrate, editPlan, guardText, k2Online } from "../k2.js";
 
 let map = null, layers = [], pins = new Map(), ctl3d = null;
@@ -78,7 +79,7 @@ function render(state, plan, fresh) {
       <span class="pa-fact"><i data-lucide="map-pin"></i><span><b>${f.visits.length}</b> stops, timed for your dates</span></span>
     </div>
     <div class="pa-body">
-      <div class="pa-days">${itinerary(plan, state)}</div>
+      <div class="pa-days"><p class="wx-note" id="wx-note" hidden></p>${itinerary(plan, state)}</div>
       <aside class="side-map no-print"><div class="map-card illum" id="map-panel">
         <div class="map-top"><b id="map-title">The whole trip</b><div class="map-mode" role="group" aria-label="Map type"><button data-mode="2d" aria-pressed="true"><i data-lucide="map"></i>Map</button><button data-mode="3d" aria-pressed="false"><i data-lucide="mountain"></i>3D</button></div></div>
         <div id="map" role="region" aria-label="Map of the plan"></div><div id="map3d" role="region" aria-label="3D terrain map of the plan" hidden></div>
@@ -97,6 +98,7 @@ function render(state, plan, fresh) {
   if (openIx !== null) setDay(plan, openIx, true);
   initMap(plan, state);
   loadNarration(state, plan);
+  loadWeather(state, plan);
 }
 
 const INFO = { budget: ["What it costs", "الميزانية"], stay: ["Where to stay", "الإقامة"], notes: ["Before you go", "قبل السفر"] };
@@ -250,14 +252,36 @@ function itinerary(plan, state) {
     const route = dayRoute(d, data), today = todayIn(plan)?.i === d.i;
     return `<section class="day${today ? " today" : ""}" id="day-${d.i}" style="--c:${colorOf(d.i)};--i:${d.i}">
       <button type="button" class="day-head" aria-expanded="false"><span class="num">${d.i + 1}</span>
-        <span class="dh-t"><b data-day-title="${d.i}">${esc(dayTitle(d, data))}</b><span>${fmtDate(d.date)}${d.high ? ` · ${d.high}°` : ""}${d.kind.move ? " · moving day" : ""}${d.ramadan ? " · Ramadan" : ""}${today ? ` <em class="now">Today</em>` : ""}</span></span>
+        <span class="dh-t"><b data-day-title="${d.i}">${esc(dayTitle(d, data))}</b><span>${fmtDate(d.date)}${d.high ? `<span data-wx="${d.i}" title="Typical high for the month"> · usually ${d.high}°</span>` : ""}${d.kind.move ? " · moving day" : ""}${d.ramadan ? " · Ramadan" : ""}${today ? ` <em class="now">Today</em>` : ""}</span></span>
         <i data-lucide="chevron-down" class="chev"></i></button>
       ${names.length ? dayStrip(d, data, colorOf(d.i), d.hot) : ""}
-      <div class="day-fold" inert><div><p class="day-text" data-day-text="${d.i}" hidden></p>
+      <div class="day-fold" inert><div><p class="day-wx" data-wxl="${d.i}" hidden></p><p class="day-text" data-day-text="${d.i}" hidden></p>
         ${route ? `<a class="btn btn-ghost btn-sm day-go no-print" href="${esc(route)}" target="_blank" rel="noopener"><i data-lucide="navigation"></i> Open this day in Google Maps</a>` : ""}
         <ul class="tl">${transferLine(d.transfer, d, d.kind.arrival ? "arrive" : "move")}${items || `<li><span class="time"></span><span class="dot"></span><div class="muted">${d.kind.departure ? "Departure day: time to pack and get to the airport." : "Free time: rest at the hotel, the pool or the beach."}</div></li>`}${transferLine(d.depTransfer, d, "depart")}</ul>
       </div></div></section>`;
   }).join("");
+}
+
+// the forecast for days within 16 days; other days keep the month's typical high. If the service fails, nothing changes.
+async function loadWeather(state, plan) {
+  const { data } = state, near = plan.days.filter(d => inRange(d.date)), note = t => { const n = $("#wx-note"); if (n) { n.innerHTML = t; n.hidden = false; icons(); } };
+  if (!near.length) {
+    const from = firstForecast(plan.days[0].date);
+    if (inRange(plan.days[0].date) || from < new Date().toISOString().slice(0, 10)) return;       // a past trip
+    return note(`<i data-lucide="cloud-sun"></i> Temperatures are typical for the month. The daily forecast appears here from ${fmtDate(from)}.`);
+  }
+  let by; try { by = await forecast(near.map(d => dayArea(d, data))); } catch { return; }
+  if (state.openPlan !== plan) return;
+  let shown = 0;
+  for (const d of near) {
+    const area = dayArea(d, data), w = by[area]?.[d.date], head = $(`[data-wx="${d.i}"]`), line = $(`[data-wxl="${d.i}"]`);
+    if (!w || !line) continue;
+    const [words, icon] = sky(w.code), hi = Math.round(w.hi), lo = Math.round(w.lo), warn = caution(w, (d.visits || []).map(id => data.poisById.get(id)));
+    if (head) { head.className = "wx" + (warn ? " warn" : ""); head.title = `Forecast for ${areaName(area)}`; head.innerHTML = `&nbsp;· <i data-lucide="${icon}"></i>${hi}°<span class="sr-only"> forecast, ${words}</span>`; }
+    line.innerHTML = `<i data-lucide="${icon}"></i><span><b>${words}, ${lo}–${hi}°C</b> in ${esc(areaName(area))}${w.rain !== null ? ` · ${w.rain}% chance of rain` : ""}${w.gust !== null ? ` · gusts to ${Math.round(w.gust)} km/h` : ""}${warn ? `<em>${esc(warn)}</em>` : ""}</span>`;
+    line.classList.toggle("warn", !!warn); line.hidden = false; shown++;
+  }
+  if (shown) note(`<i data-lucide="cloud-sun"></i> <span>Daily forecast by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>. ${shown < plan.days.length ? "Later days show the usual high for the month. " : ""}Days further ahead are less certain.</span>`);
 }
 
 function dayTitle(d, data) {
