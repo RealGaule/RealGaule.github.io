@@ -207,6 +207,29 @@ export function moveClosed(itin, data, opts = {}) {
   return { itin: cur, moves };
 }
 
+// The traveler's good stops stay: one that had no problem but is missing from the fix goes back in at its own time, in place of a
+// stop the model added there, unless that brings back a problem.
+export function keepGood(base, fixed, data, opts = {}) {
+  let cur = JSON.parse(JSON.stringify(fixed)); const back = [];
+  const nm = s => s.place || s.name, idOf = s => matchPlace(nm(s), data)?.p.id || nm(s).toLowerCase().trim(), all = it => new Set((it.days || []).flatMap(d => d.stops.map(idOf)));
+  const chk = checkItinerary(base, data, opts), own = all(base), bad = new Set(chk.issues.filter(i => i.severity === "hard").map(i => i.day + "|" + i.stop));
+  const span = s => { const a = toMin(s.start), b = toMin(s.end); return a === null ? null : [a, b !== null && b > a ? b : a + 60]; };
+  let hard = checkItinerary(cur, data, opts).summary.hard;
+  (base.days || []).forEach((d, di) => (d.stops || []).forEach(s => {
+    if (bad.has(`${di + 1}|${nm(s)}`) || all(cur).has(idOf(s)) || !span(s)) return;
+    const c = JSON.parse(JSON.stringify(cur)), day = c.days.find(x => (normDate(x.date) || x.date) === (normDate(d.date) || d.date));
+    if (!day) return;
+    const [a, b] = span(s), hits = t => { const q = span(t); return q && q[0] < b && a < q[1]; };
+    if (day.stops.some(t => hits(t) && own.has(idOf(t)))) return;          // its time now belongs to another of the traveler's own stops
+    const put = drop => { const e = JSON.parse(JSON.stringify(c)), y = e.days[c.days.indexOf(day)]; y.stops = [...y.stops.filter(t => !drop(t)), { ...s }].sort((p, q) => (toMin(p.start) ?? 0) - (toMin(q.start) ?? 0)); return e; };
+    for (const e of [put(hits), put(t => !own.has(idOf(t)))]) {            // first beside the model's additions, then instead of them
+      const h = checkItinerary(e, data, opts).summary.hard;
+      if (h <= hard) { cur = e; hard = h; back.push(nm(s)); return; }
+    }
+  }));
+  return { itin: cur, back };
+}
+
 // K2 often returns only the days it changed: keep every original day the fix left out, in date order.
 export function mergeDays(orig, fixed) {
   const key = d => normDate(d.date) || d.date;
@@ -290,6 +313,10 @@ export async function runAgent({ task, data, callModel, onStep = () => {}, maxSt
           // the fix of a moved stop is written by code, so it says what really happened
           const same = (x, m) => matchPlace(x, data)?.p.id === matchPlace(m.place, data)?.p.id, kept = state.moved.moves.filter(m => !lost.includes(m));
           args.problems = [...kept.map(({ day, place, problem, fix }) => ({ day, place, problem, fix })), ...(Array.isArray(args.problems) ? args.problems : []).filter(p => p && !kept.some(m => same(p.place, m)))];
+        }
+        if (args.fixed_itinerary?.days?.length && state.firstCheck) {
+          const k = keepGood(state.moved?.itin || state.firstCheck.itinerary, args.fixed_itinerary, data, { wheelchair: state.wheelchair });
+          if (k.back.length) { args.fixed_itinerary = k.itin; trace.push({ tool: "recheck", view: `Put back ${k.back.length} stop${k.back.length > 1 ? "s" : ""} that had no problem: ${k.back.join(", ")}`, ms: 0 }); onStep(trace.at(-1), trace); }
         }
         if (args.fixed_itinerary?.days?.length) {
           let rc = checkItinerary(args.fixed_itinerary, data, { wheelchair: state.wheelchair });
