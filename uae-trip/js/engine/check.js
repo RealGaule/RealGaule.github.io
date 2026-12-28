@@ -126,6 +126,11 @@ function pick(cands, text, near, data) {
 
 // Returns { p, score, strength } or null. strength: "exact" | "head" (name at the start of the text) | "weak" (only in the description).
 export function matchPlace(name, data, { near = null } = {}) {
+  const memo = (data._matchMemo ||= new Map()), key = `${name}|${near || ""}`;   // the fixer checks many versions of one plan
+  if (!memo.has(key)) { if (memo.size > 5000) memo.clear(); memo.set(key, findPlace(name, data, near)); }
+  return memo.get(key);
+}
+function findPlace(name, data, near) {
   const { entries, idf } = index(data);
   const n = norm(name);
   if (!n) return null;
@@ -159,12 +164,12 @@ function evidence(p) {
 // A traveler who uses a wheelchair (said anywhere in their text): turns on the step-free checks.
 export const WHEELCHAIR_RE = /\b(wheel ?chairs?|step[- ]free|mobility scooter|reduced mobility|can(no|')t (walk far|climb stairs))\b/i;
 
-export function checkItinerary(itin, data, { geo = data.geo, wheelchair = !!itin.wheelchair, today = new Date().toISOString().slice(0, 10) } = {}) {
+export function checkItinerary(itin, data, { geo = data.geo, wheelchair = !!itin.wheelchair, today = new Date().toISOString().slice(0, 10), bridge = false } = {}) {   // bridge: drives are counted across a stop we do not know
   const issues = [], stops = [];
   const start = normDate(itin.start) || normDate(itin.days?.[0]?.date) || null;
   let shifted = 0;
-  let strength = null;
-  const add = (sev, kind, day, stop, text, p, extra = {}) => issues.push({ severity: sev, kind, day, stop, text, ...(p ? { evidence: evidence(p), match: strength } : {}), ...extra });
+  let strength = null, idx = null;   // idx: position of the stop in its day (names can repeat)
+  const add = (sev, kind, day, stop, text, p, extra = {}) => issues.push({ severity: sev, kind, day, stop, text, idx, ...(p ? { evidence: evidence(p), match: strength } : {}), ...extra });
   let unmatched = 0, visits = 0;
 
   (itin.days || []).forEach((d, di) => {
@@ -175,7 +180,7 @@ export function checkItinerary(itin, data, { geo = data.geo, wheelchair = !!itin
     const items = (d.stops || []).filter(s => (s.type || "visit") === "visit");
     let prev = null, first = null, last = null, prevId = null;
     items.forEach((s, si) => {
-      visits++;
+      visits++; idx = d.stops.indexOf(s);
       const m = matchPlace(s.place || s.name, data, { near: prevId });
       const st = toMin(s.start), en0 = toMin(s.end);
       const en = st !== null && en0 !== null ? (en0 <= st ? en0 + 1440 : en0) : null;
@@ -183,7 +188,7 @@ export function checkItinerary(itin, data, { geo = data.geo, wheelchair = !!itin
       const rec = { day: di + 1, date, name: label, start: s.start || null, end: s.end || null, id: m?.p.id || null, match: m?.strength || null };
       stops.push(rec);
       if (st !== null) { first = first ?? st; last = Math.max(last ?? 0, en ?? st + MIN_STAY); }
-      if (!m) { unmatched++; prev = null; return; }
+      if (!m) { unmatched++; if (!bridge) prev = null; return; }
       const p = m.p; prevId = p.id; strength = m.strength;
       // step-free access, only when the traveler said they use a wheelchair (Rihla's access data is not sourced per place: never "hard")
       if (wheelchair && p.wheelchair === "no") add("soft", "step_free", di + 1, label, `Rihla's data lists ${p.name} as not step-free. Check access with the venue before you go.`, p);
@@ -245,6 +250,18 @@ export function checkItinerary(itin, data, { geo = data.geo, wheelchair = !!itin
       }
       prev = { id: p.id, name: p.name, end: st !== null ? (en ?? st + Math.min(MIN_STAY, p.duration_min || MIN_STAY)) : null };
     });
+    idx = null;
+    // two stops at the same time (a warning: a stop inside a longer one next door, e.g. the aquarium in the mall, is fine)
+    const timed = stops.filter(x => x.day === di + 1 && x.id).map(x => { const a = toMin(x.start), b = toMin(x.end); return a === null || b === null ? null : { x, a, b: b <= a ? b + 1440 : b }; }).filter(Boolean).sort((p, q) => p.a - q.a || q.b - p.b);
+    for (let j = 1; j < timed.length; j++) {
+      const q = timed[j], c = timed.slice(0, j).find(t => t.x.id !== q.x.id && Math.min(t.b, q.b) - q.a > TOL);
+      if (!c) continue;
+      let near = false;
+      try { const u = geo.point(c.x.id), v = geo.point(q.x.id); near = !!u && !!v && haversineKm(u, v) < WALK_KM; } catch { /* no point */ }
+      if (near && q.b <= c.b) continue;
+      strength = q.x.match;
+      add("soft", "overlap", di + 1, q.x.name, `${q.x.name} (${q.x.start}–${q.x.end}) overlaps ${c.x.name} (${c.x.start}–${c.x.end}).`, data.poisById?.get(q.x.id) || null);
+    }
     if (first !== null && last !== null && last - first > 13 * 60) add("soft", "long_day", di + 1, null, `Day ${di + 1} runs ${Math.round((last - first) / 60)} hours from first to last stop.`, null);
   });
 
